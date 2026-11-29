@@ -14,6 +14,8 @@ import { generatePOCsv, generatePOPdf, generatePOListCsv } from '../utils/poExpo
 // All monetary values are recomputed server-side before persistence (RB-017 / SYS-01).
 const r = Router();
 r.use(authenticate);
+// Every read of purchase-order data requires po.view (scope rules still apply).
+const PO_VIEW = requirePermission('po.view');
 
 function trimStr(v) {
   return typeof v === 'string' ? v.trim() : v;
@@ -346,7 +348,7 @@ async function assertActiveRefs(client, h, user) {
 const PO_POLICY_DEFAULTS = { gst_percent: 18, max_discount_percent: 15, max_margin_percent: 60 };
 
 // ---------- GET /api/purchase-orders — list (RB-018 scoped) ----------
-r.get('/', ah(async (req, res) => {
+r.get('/', PO_VIEW, ah(async (req, res) => {
   const { divisionId, departmentId, sectionId, status, supplierId, search, from, to, page = 1, pageSize = 20 } = req.query;
 
 
@@ -468,7 +470,7 @@ r.post('/', requirePermission('po.create'), ah(async (req, res) => {
 }));
 
 // ---------- GET /api/purchase-orders/export/csv — batch CSV export ----------
-r.get('/export/csv', ah(async (req, res) => {
+r.get('/export/csv', PO_VIEW, ah(async (req, res) => {
   const { divisionId, departmentId, sectionId, status, supplierId, search, from, to } = req.query;
 
   const clauses = []; const params = [];
@@ -508,7 +510,7 @@ r.get('/export/csv', ah(async (req, res) => {
 }));
 
 // ---------- GET /api/purchase-orders/:id — full detail bundle ----------
-r.get('/:id', ah(async (req, res) => {
+r.get('/:id', PO_VIEW, ah(async (req, res) => {
   const po = await loadPO(req.params.id);
   assertPOScope(req, po);
 
@@ -623,7 +625,7 @@ async function getFullPOBundle(poId) {
 }
 
 // ---------- GET /api/purchase-orders/:id/export/csv — export single PO to CSV ----------
-r.get('/:id/export/csv', ah(async (req, res) => {
+r.get('/:id/export/csv', PO_VIEW, ah(async (req, res) => {
   const po = await loadPO(req.params.id);
   assertPOScope(req, po);
   const bundle = await getFullPOBundle(po.id);
@@ -635,7 +637,7 @@ r.get('/:id/export/csv', ah(async (req, res) => {
 }));
 
 // ---------- GET /api/purchase-orders/:id/export/pdf — export single PO to PDF ----------
-r.get('/:id/export/pdf', ah(async (req, res) => {
+r.get('/:id/export/pdf', PO_VIEW, ah(async (req, res) => {
   const po = await loadPO(req.params.id);
   assertPOScope(req, po);
   const bundle = await getFullPOBundle(po.id);
@@ -648,7 +650,7 @@ r.get('/:id/export/pdf', ah(async (req, res) => {
 }));
 
 // ---------- GET /api/purchase-orders/:id/qr — printable PNG QR download ----------
-r.get('/:id/qr', ah(async (req, res) => {
+r.get('/:id/qr', PO_VIEW, ah(async (req, res) => {
   const po = await loadPO(req.params.id);
   assertPOScope(req, po);
   const png = await generatePOQRPNG(po.po_number, poQROrigin(req));
@@ -963,7 +965,7 @@ r.post('/:id/close', requirePermission('po.close'), ah(async (req, res) => {
 }));
 
 // ---------- GET /:id/versions — amendment chain (§14.3, AU-02) ----------
-r.get('/:id/versions', ah(async (req, res) => {
+r.get('/:id/versions', PO_VIEW, ah(async (req, res) => {
   const po = await loadPO(req.params.id);
   assertPOScope(req, po);
 
@@ -1084,7 +1086,7 @@ function parseRowFields(row, colIdx) {
 }
 
 // ---------- POST /import/csv-preview — Validate and Preview CSV data ----------
-r.post('/import/csv-preview', ah(async (req, res) => {
+r.post('/import/csv-preview', requireAnyPermission(['masters.manage', 'po.create']), ah(async (req, res) => {
   const { csvText } = req.body || {};
   if (!csvText || typeof csvText !== 'string') throw badRequest('CSV text is required');
 
@@ -1342,7 +1344,7 @@ r.post('/import/csv-commit', requireAnyPermission(['masters.manage', 'po.create'
 }));
 
 // ---------- POST /:id/email — Send Purchase Order via Email ----------
-r.post('/:id/email', ah(async (req, res) => {
+r.post('/:id/email', PO_VIEW, ah(async (req, res) => {
   const po = await loadPO(req.params.id);
   assertPOScope(req, po);
 

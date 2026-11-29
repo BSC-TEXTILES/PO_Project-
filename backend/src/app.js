@@ -29,6 +29,8 @@ import fileRoutes from './routes/files.js';
 import importRoutes from './routes/import.js';
 import trackingRoutes from './routes/tracking.js';
 import lrRoutes from './routes/lrTracking.js';
+import dashboardRoutes from './routes/dashboard.js';
+import { liveChangeMiddleware } from './utils/liveChanges.js';
 
 selfTest(); // RB-017 guard: engine must reproduce FRS §13.3 exactly at boot
 
@@ -128,8 +130,12 @@ app.use('/api', apiLimiter);
 import { uploadsDir } from './utils/storage.js';
 app.use('/uploads', express.static(uploadsDir, { maxAge: '1d', index: false }));
 
+// Live updates: broadcast { entity, action } after each successful mutation.
+app.use('/api', liveChangeMiddleware);
+
 // ─── Protected API routes ──────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 app.use('/api', uploadRoutes); // /api/uploads, avatars — MUST precede /api/users
 app.use('/api/users', usersRoutes);
 app.use('/api', mastersRoutes);

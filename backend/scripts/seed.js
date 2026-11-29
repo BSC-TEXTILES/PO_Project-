@@ -88,11 +88,16 @@ async function main() {
     ['collections.women', 'collection', 'Access Women\'s Collection module'],
     ['collections.kids', 'collection', 'Access Kids Collection module'],
     ['collections.home', 'collection', 'Access Home & Furnishing Collection module'],
+    // Migration 009 — role dashboards + LR Tracking read/write split
+    ['lr.view', 'lr', 'View LR tracking dashboards, shipments and timelines'],
+    ['lr.manage', 'lr', 'Upload LR documents, confirm, sync and add shipment events'],
+    ['dashboard.customize', 'dashboard', 'Customise own dashboard widgets and layout'],
   ];
   for (const [code, module, description] of PERMISSIONS) {
     await query(`INSERT INTO permissions (code, module, description) VALUES ($1,$2,$3) ON DUPLICATE KEY UPDATE code = code`, [code, module, description]);
   }
-  const ALL_PERMS = (await query(`SELECT id FROM permissions`)).rows.map((r) => r.id);
+  // Codes, not ids: the grant loop below resolves each entry with p.code = $2.
+  const ALL_PERMS = (await query(`SELECT code FROM permissions`)).rows.map((r) => r.code);
 
   // ---------- Roles (§6.1) ----------
   const ROLES = [
@@ -105,6 +110,8 @@ async function main() {
     ['viewer', 'Viewer'],
     ['auditor', 'Auditor'],
     ['division_supervisor', 'Division Supervisor'],
+    ['product_team', 'Product Team'],
+    ['operations_team', 'Operations Team'],
   ];
   for (const [code, name] of ROLES) {
     await query(`INSERT INTO roles (code, name) VALUES ($1,$2) ON DUPLICATE KEY UPDATE code = code`, [code, name]);
@@ -119,6 +126,7 @@ async function main() {
     'manufacturers.view', 'locations.view', 'collections.view', 'dealers.view',
     'company.view', 'attachments.view', 'pricing.view', 'calendar.view', 'chat.view',
     'videos.view', 'auctions.view', 'inventory.view', 'reports.view', 'po.view',
+    'lr.view',
   ];
   const ROLE_PERMS = {
     super_admin: ALL_PERMS,
@@ -129,14 +137,20 @@ async function main() {
       'pricing.manage', 'videos.manage', 'import.manage', 'reports.export',
       'po.create', 'po.edit', 'po.submit', 'po.amend', 'po.issue', 'po.close',
       'po.commercial.override', 'approvals.view', 'approvals.act',
-      'receipt.view', 'receipt.create', 'audit.view'],
+      'receipt.view', 'receipt.create', 'audit.view', 'lr.manage', 'dashboard.customize'],
     purchase_manager: [...VIEW_PERMS, 'products.create', 'products.edit', 'reports.export',
       'po.create', 'po.edit', 'po.submit', 'po.amend', 'po.issue', 'po.close',
-      'po.commercial.override', 'approvals.view', 'approvals.act'],
+      'po.commercial.override', 'approvals.view', 'approvals.act', 'lr.manage', 'dashboard.customize'],
     purchase_executive: [...VIEW_PERMS, 'products.create',
-      'po.create', 'po.edit', 'po.submit'],
-    approver: [...VIEW_PERMS, 'approvals.view', 'approvals.act'],
-    receiving_user: [...VIEW_PERMS, 'receipt.view', 'receipt.create'],
+      'po.create', 'po.edit', 'po.submit', 'lr.manage', 'dashboard.customize'],
+    approver: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'dashboard.customize'],
+    receiving_user: [...VIEW_PERMS, 'receipt.view', 'receipt.create', 'lr.manage', 'dashboard.customize'],
+    product_team: [...VIEW_PERMS, 'products.create', 'products.edit', 'brands.manage',
+      'categories.manage', 'product_types.manage', 'colors.manage', 'sizes.manage',
+      'manufacturers.manage', 'collections.manage', 'import.manage', 'reports.export',
+      'dashboard.customize'],
+    operations_team: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'receipt.view',
+      'receipt.create', 'pricing.manage', 'reports.export', 'lr.manage', 'dashboard.customize'],
     viewer: [...VIEW_PERMS],
     // Division Supervisor: strictly read-only, section-scoped (Men's section only
     // in the demo seed). Can browse the catalogue (read-only) and view PO
@@ -349,6 +363,8 @@ async function main() {
     ['auditor@bsc.local', 'auditor', 'Enterprise Auditor', ['auditor'], ['DVG', 'SMG', 'BLG'], [], 'AU@12345'],
     ['sureshmen@bsc.local', 'sureshmen', 'Suresh Men', ['purchase_executive'], ['DVG'], ['MEN-SHIRTS'], 'Buyer@12345'],
     ['men.supervisor@bsc.local', 'men.supervisor', "Men's Section Division Supervisor", ['division_supervisor'], ['DVG'], ['MEN-SHIRTS', 'MEN-TROUSERS', 'MEN-TSHIRTS', 'MEN-ETHNIC', 'MEN-INNERWEAR', 'FOOTWEAR-M'], 'DS@12345'],
+    ['product.team@bsc.local', 'product.team', 'Catalogue Product Team', ['product_team'], ['DVG', 'SMG', 'BLG'], [], 'PT@12345'],
+    ['ops.dvg@bsc.local', 'ops.dvg', 'Davanagere Operations Team', ['operations_team'], ['DVG'], [], 'OP@12345'],
   ];
   for (const [email, username, fullName, roleCodes, divCodes, secCodes, password] of USERS) {
     // existing accounts are never touched

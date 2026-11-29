@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { query, pool, newId } from '../config/db.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { authenticate, requireAnyPermission } from '../middleware/auth.js';
 import { badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 
 const r = Router();
 r.use(authenticate);
+const MANAGE_TYPES = requireAnyPermission(['masters.manage', 'product_types.manage']);
 
 // List product types with optional filters
 r.get('/', ah(async (req, res) => {
@@ -46,7 +47,7 @@ r.get('/:id', ah(async (req, res) => {
 }));
 
 // Create product type
-r.post('/', requirePermission('masters.manage'), ah(async (req, res) => {
+r.post('/', MANAGE_TYPES, ah(async (req, res) => {
   const { sectionId, categoryId, subcategoryId, code, name } = req.body || {};
   if (!sectionId || !code || !name) throw badRequest('sectionId, code, and name are required');
   const newProductTypeId = newId();
@@ -60,7 +61,7 @@ r.post('/', requirePermission('masters.manage'), ah(async (req, res) => {
 }));
 
 // Update product type
-r.patch('/:id', requirePermission('masters.manage'), ah(async (req, res) => {
+r.patch('/:id', MANAGE_TYPES, ah(async (req, res) => {
   const { rows: existing } = await query(`SELECT * FROM product_types WHERE id=$1`, [req.params.id]);
   if (!existing.length) throw notFoundError('Product Type');
   const { sectionId, categoryId, subcategoryId, code, name, status } = req.body || {};
@@ -76,7 +77,7 @@ r.patch('/:id', requirePermission('masters.manage'), ah(async (req, res) => {
 }));
 
 // Delete/archive product type
-r.delete('/:id', requirePermission('masters.manage'), ah(async (req, res) => {
+r.delete('/:id', MANAGE_TYPES, ah(async (req, res) => {
   const { rows: existing } = await query(`SELECT * FROM product_types WHERE id=$1`, [req.params.id]);
   if (!existing.length) throw notFoundError('Product Type');
   await query(`UPDATE product_types SET status='archived' WHERE id=$1`, [req.params.id]);

@@ -4,8 +4,9 @@
 // One WebSocketServer with manual path routing: two servers bound to the same
 // HTTP listener would race the upgrade event and reject each other's paths.
 import { WebSocketServer } from 'ws';
-import { verifyToken } from '../middleware/auth.js';
+import { verifyToken, loadUser } from '../middleware/auth.js';
 import { EventEmitter } from 'node:events';
+import { changeBus } from '../utils/liveChanges.js';
 
 export const chatBus = new EventEmitter();
 export const notifyBus = new EventEmitter();
@@ -17,6 +18,10 @@ async function verify(socket, req) {
     if (!token) throw new Error('missing token');
     const decoded = await verifyToken(token);
     socket.userId = decoded.sub || decoded.userId;
+    // Division scope for live chat fan-out (same rule as GET /api/chat/messages).
+    const user = await loadUser(socket.userId).catch(() => null);
+    socket.isSuperAdmin = !!user?.isSuperAdmin;
+    socket.divisionIds = (user?.divisionIds || []).map(String);
     return true;
   } catch {
     try {
@@ -82,8 +87,20 @@ export function attachChatWs(server) {
 
   chatBus.on('message', (message) => {
     const payload = JSON.stringify({ type: 'chat', message });
+    const div = message?.division_id ? String(message.division_id) : null;
     for (const client of chatWss.clients) {
-      if (client.readyState === 1) client.send(payload);
+      if (client.readyState !== 1 || !client.userId) continue;
+      if (div && !client.isSuperAdmin && !(client.divisionIds || []).includes(div)) continue;
+      client.send(payload);
+    }
+  });
+
+  // Data-change hints (entity + action only, no record data) for every
+  // authenticated tab, so open lists and dashboards refetch without a reload.
+  changeBus.on('change', (change) => {
+    const payload = JSON.stringify({ type: 'change', ...change });
+    for (const client of notifyWss.clients) {
+      if (client.readyState === 1 && client.userId) client.send(payload);
     }
   });
 

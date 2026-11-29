@@ -5,6 +5,7 @@ import { useAuth, useCart } from '../auth.jsx';
 import Icon from './Icon.jsx';
 import Modal from './Modal.jsx';
 import { useDebounce } from '../hooks/useDebounce.js';
+import { publishLiveChange, publishLiveStatus } from '../hooks/useLiveRefresh.js';
 
 // WebSocket endpoint: same host in single-origin mode, the API origin when the
 // frontend is deployed separately (Vercel → Render).
@@ -27,6 +28,9 @@ const ROLE_LABELS = {
   receiving_user: 'Receiving User',
   viewer: 'Viewer',
   auditor: 'Auditor',
+  division_supervisor: 'Division Supervisor',
+  product_team: 'Product Team',
+  operations_team: 'Operations Team',
 };
 
 const LOCATIONS = ['All Locations'];
@@ -140,20 +144,25 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
         const token = localStorage.getItem('poms_token');
         if (!token || closed) return;
         sock = new WebSocket(`${WS_ORIGIN}/ws/notify?token=${encodeURIComponent(token)}`);
+        sock.onopen = () => { attempts = 0; publishLiveStatus('live'); };
         sock.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data);
+            // Data-change hint from another user's action → pages refetch.
+            if (msg.type === 'change') { publishLiveChange(msg); return; }
             if (msg.type === 'notification' && String(msg.userId) === String(user.id)) {
               setNotifications((list) => [msg.notification, ...list].slice(0, 50));
               setUnread((u) => u + 1);
               setToast(msg.notification);
               setTimeout(() => setToast(null), 6000);
+              publishLiveChange({ entity: 'notifications', action: 'post', at: new Date().toISOString() });
             }
           } catch { /* ignore malformed frame */ }
         };
         sock.onerror = () => { /* handled via onclose */ };
         sock.onclose = (ev) => {
           if (closed) return;
+          publishLiveStatus('offline');
           if (ev.code === 4001 || ev.code === 4002) return; // unauthorized — never retry
           attempts += 1;
           const delay = Math.min(30000, 1000 * 2 ** attempts); // exponential backoff

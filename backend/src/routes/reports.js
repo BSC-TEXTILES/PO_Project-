@@ -4,76 +4,11 @@ import { query } from '../config/db.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 import { badRequest, ah } from '../utils/httpError.js';
 import { renderReportPDF } from '../utils/pdfExport.js';
+import { LR_STORE_ALIASES, effectiveDivisionIds, poScope } from '../utils/scope.js';
 
 // Dashboards, reporting and analytics — FRS §16, RB-018 (no cross-division leakage).
 const r = Router();
 r.use(authenticate, requirePermission('reports.view'));
-
-const NIL_UUID = '00000000-0000-0000-0000-000000000000';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Location codes used by the header dropdown / LR module that differ from division code.
-const LOCATION_CODE_ALIASES = { BGV: 'BLG', BEL: 'BLG', DAV: 'DVG', SHI: 'SMG' };
-const LR_STORE_ALIASES = { BLG: 'BEL', BGV: 'BEL', DVG: 'DAV', SMG: 'SHI' };
-const escapeLike = (v) => v.replace(/[\\%_]/g, (c) => '\\' + c);
-
-// Resolve the dashboard ?location= (division UUID, code, or name) to division IDs.
-// null = no location filter. An unknown location matches nothing (never "everything").
-async function resolveLocationDivisionIds(req) {
-  const locParam = req.query.location || req.query.locationId || req.query.divisionId || req.query.location_id || req.query.division_id;
-  if (!locParam) return null;
-  const str = String(locParam).trim();
-  if (!str || str.toLowerCase().includes('all location') || str.toLowerCase() === 'all') return null;
-  if (UUID_RE.test(str)) return [str];
-
-  const code = LOCATION_CODE_ALIASES[str.toUpperCase()] || str;
-  // "Davangere" vs "Davanagere": tolerate the optional 'a' before 'g'.
-  const fuzzy = `%${escapeLike(str).replace(/an?g/i, 'a%g')}%`;
-  const { rows } = await query(
-    `SELECT id FROM divisions WHERE code = $1 OR name LIKE $2 OR location LIKE $2`, [code, fuzzy]);
-  return rows.length ? rows.map((r) => r.id) : [NIL_UUID];
-}
-
-// Divisions this request may see: the requested location intersected with the
-// user's assigned divisions (RB-001). null = all divisions (super admin, no filter).
-async function effectiveDivisionIds(req) {
-  const locDivIds = await resolveLocationDivisionIds(req);
-  if (req.user.isSuperAdmin) return locDivIds;
-  const mine = (req.user.divisionIds || []).map(String);
-  return locDivIds ? locDivIds.filter((id) => mine.includes(String(id))) : mine;
-}
-
-// Dashboard scoping: division scope (RB-001) AND collection scope. A user
-// assigned only the Men's collection sees Men's numbers only — no leakage,
-// including through ?sectionId=.
-async function poScope(req) {
-  const clauses = [];
-  const params = [];
-  const divIds = await effectiveDivisionIds(req);
-  if (divIds) {
-    params.push(divIds); // [] binds as NULL → matches nothing
-    clauses.push(`po.division_id IN ($${params.length})`);
-  }
-
-  const mySections = req.user.isSuperAdmin ? [] : (req.user.sectionIds || []).map(String);
-  if (req.query.sectionId) {
-    const wanted = String(req.query.sectionId);
-    params.push(mySections.length && !mySections.includes(wanted) ? NIL_UUID : wanted);
-    clauses.push(`po.section_id = $${params.length}`);
-  } else if (mySections.length) {
-    params.push(mySections);
-    clauses.push(`po.section_id IN ($${params.length})`);
-  }
-
-  if (req.query.from && /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from))) {
-    params.push(String(req.query.from));
-    clauses.push(`po.po_date >= $${params.length}`);
-  }
-  if (req.query.to && /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to))) {
-    params.push(String(req.query.to));
-    clauses.push(`po.po_date <= $${params.length}`);
-  }
-  return { params, W: clauses.length ? clauses.join(' AND ') : 'TRUE', divIds };
-}
 
 // GET /api/reports/dashboard — §16.1 / §16.2 combined dashboard payload
 r.get('/dashboard', ah(async (req, res) => {

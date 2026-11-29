@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import path from 'node:path';
 import { query, withTransaction, pool, newId } from '../config/db.js';
-import { authenticate, requirePermission, scopeDivision } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireAnyPermission, scopeDivision } from '../middleware/auth.js';
 import { badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 import { upload, publicUrl, removeStored, uploadsDir, fileStorageKey } from '../utils/storage.js';
@@ -10,6 +10,8 @@ import { upload, publicUrl, removeStored, uploadsDir, fileStorageKey } from '../
 // Word, video, audio, archives, anything else) up to uploads.policy maxSizeMb.
 const r = Router();
 r.use(authenticate);
+// Product images: master-data managers or anyone allowed to edit products.
+const PRODUCT_IMAGES = requireAnyPermission(['masters.manage', 'products.edit']);
 
 function filePayload(file) {
   const storageKey = fileStorageKey(file.path);
@@ -43,7 +45,7 @@ r.get('/products/:id/images', ah(async (req, res) => {
   res.json({ data: rows.map((x) => ({ ...x, url: publicUrl(x.storage_key) })) });
 }));
 
-r.post('/products/:id/images', requirePermission('masters.manage'), upload.array('files', 20), ah(async (req, res) => {
+r.post('/products/:id/images', PRODUCT_IMAGES, upload.array('files', 20), ah(async (req, res) => {
   if (!req.files?.length) throw badRequest('files are required (multipart field "files")');
   const product = (await query(`SELECT id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (!product) throw badRequest('Product not found');
@@ -71,7 +73,7 @@ r.post('/products/:id/images', requirePermission('masters.manage'), upload.array
   res.status(201).json({ data: saved });
 }));
 
-r.patch('/products/:productId/images/:imageId/primary', requirePermission('masters.manage'), ah(async (req, res) => {
+r.patch('/products/:productId/images/:imageId/primary', PRODUCT_IMAGES, ah(async (req, res) => {
   await withTransaction(async (client) => {
     await client.query(`UPDATE product_images SET is_primary=false WHERE product_id=$1`, [req.params.productId]);
     await client.query(`UPDATE product_images SET is_primary=true WHERE id=$1 AND product_id=$2`, [req.params.imageId, req.params.productId]);
@@ -79,7 +81,7 @@ r.patch('/products/:productId/images/:imageId/primary', requirePermission('maste
   res.json({ ok: true });
 }));
 
-r.delete('/products/:productId/images/:imageId', requirePermission('masters.manage'), ah(async (req, res) => {
+r.delete('/products/:productId/images/:imageId', PRODUCT_IMAGES, ah(async (req, res) => {
   const { rows } = await query(
     `SELECT storage_key FROM product_images WHERE id=$1 AND product_id=$2`,
     [req.params.imageId, req.params.productId]);

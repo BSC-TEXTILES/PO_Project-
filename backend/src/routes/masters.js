@@ -16,6 +16,11 @@ r.use(authenticate);
 
 const VIEW = requirePermission('masters.view');
 const MANAGE = requirePermission('masters.manage');
+// Granular master-data rights (assignable per role); masters.manage still covers all.
+const MANAGE_CATEGORIES = requireAnyPermission(['masters.manage', 'categories.manage']);
+const MANAGE_SIZES = requireAnyPermission(['masters.manage', 'sizes.manage']);
+const MANAGE_COLOURS = requireAnyPermission(['masters.manage', 'colors.manage']);
+const MANAGE_BRANDS = requireAnyPermission(['masters.manage', 'brands.manage']);
 
 function dedupe(arr) {
   if (!Array.isArray(arr)) return [];
@@ -215,7 +220,7 @@ r.get('/categories', VIEW, ah(async (req, res) => {
   res.json({ data: rows });
 }));
 
-r.post('/categories', MANAGE, ah(async (req, res) => {
+r.post('/categories', MANAGE_CATEGORIES, ah(async (req, res) => {
   const { sectionId, parentCategoryId, code, name } = req.body || {};
   if (!sectionId || !code || !name) throw badRequest('sectionId, code, name are required');
 
@@ -229,7 +234,7 @@ r.post('/categories', MANAGE, ah(async (req, res) => {
   res.status(201).json({ data: rows[0] });
 }));
 
-r.delete('/categories/:id', MANAGE, ah(async (req, res) => {
+r.delete('/categories/:id', MANAGE_CATEGORIES, ah(async (req, res) => {
 
   await query(`UPDATE categories SET parent_category_id = NULL WHERE parent_category_id = $1`, [req.params.id]);
   await query(`UPDATE products SET category_id = NULL WHERE category_id = $1`, [req.params.id]);
@@ -238,7 +243,7 @@ r.delete('/categories/:id', MANAGE, ah(async (req, res) => {
   res.status(204).end();
 }));
 
-r.patch('/categories/:id', MANAGE, ah(async (req, res) => {
+r.patch('/categories/:id', MANAGE_CATEGORIES, ah(async (req, res) => {
   const { status, name, code, parentCategoryId, sectionId } = req.body || {};
 
 
@@ -274,7 +279,7 @@ r.get('/sizes', VIEW, ah(async (req, res) => {
   res.json({ data: rows });
 }));
 
-r.post('/sizes', MANAGE, ah(async (req, res) => {
+r.post('/sizes', MANAGE_SIZES, ah(async (req, res) => {
   const { sizeMethodId, label, numericValue, displayOrder } = req.body || {};
   if (!sizeMethodId || !label) throw badRequest('sizeMethodId and label are required');
 
@@ -295,7 +300,7 @@ r.get('/colours', VIEW, ah(async (req, res) => {
   res.json({ data: rows });
 }));
 
-r.post('/colours', MANAGE, ah(async (req, res) => {
+r.post('/colours', MANAGE_COLOURS, ah(async (req, res) => {
   const { code, name, colourFamily, swatchHex, isCustom } = req.body || {};
   if (!name) throw badRequest('name is required');
 
@@ -311,7 +316,7 @@ r.post('/colours', MANAGE, ah(async (req, res) => {
   res.status(201).json({ data: rows[0] });
 }));
 
-r.patch('/colours/:id', MANAGE, ah(async (req, res) => {
+r.patch('/colours/:id', MANAGE_COLOURS, ah(async (req, res) => {
   const { name, colourFamily, swatchHex, isCustom, status } = req.body || {};
 
 
@@ -369,7 +374,7 @@ r.get('/brands', VIEW, ah(async (req, res) => {
   res.json({ data: rows });
 }));
 
-r.post('/brands', requireAnyPermission(['masters.manage', 'po.create']), ah(async (req, res) => {
+r.post('/brands', requireAnyPermission(['masters.manage', 'brands.manage', 'po.create']), ah(async (req, res) => {
   let { brandNumber, brandSerial, brandName, brandCode, manufacturer, collectionIds } = req.body || {};
   brandName = trimStr(brandName);
   if (!brandName) throw badRequest('Brand name is required');
@@ -413,7 +418,7 @@ r.post('/brands', requireAnyPermission(['masters.manage', 'po.create']), ah(asyn
   res.status(201).json({ data: result });
 }));
 
-r.post('/brands/:id/logo', MANAGE, upload.single('file'), ah(async (req, res) => {
+r.post('/brands/:id/logo', MANAGE_BRANDS, upload.single('file'), ah(async (req, res) => {
   if (!req.file) throw badRequest('file is required (multipart field "file")');
 
 
@@ -429,7 +434,7 @@ r.post('/brands/:id/logo', MANAGE, upload.single('file'), ah(async (req, res) =>
   res.json({ data: rows[0] });
 }));
 
-r.patch('/brands/:id', MANAGE, ah(async (req, res) => {
+r.patch('/brands/:id', MANAGE_BRANDS, ah(async (req, res) => {
   const { brandName, brandCode, manufacturer, status, logoUrl, collectionIds } = req.body || {};
 
 

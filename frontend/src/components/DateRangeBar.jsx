@@ -28,6 +28,10 @@ export function getPresetRange(preset) {
     const start = new Date(now.getFullYear(), now.getMonth(), 1);
     return { from: fmtISO(start), to: today };
   }
+  if (preset === 'year') {
+    const start = new Date(now.getFullYear(), 0, 1);
+    return { from: fmtISO(start), to: today };
+  }
   return { from: '', to: '' };
 }
 
@@ -37,6 +41,7 @@ const PRESETS = [
   { key: 'yesterday', label: 'Yesterday' },
   { key: 'week', label: 'This Week' },
   { key: 'month', label: 'This Month' },
+  { key: 'year', label: 'This Year' },
   { key: 'custom', label: 'Custom Range' },
 ];
 

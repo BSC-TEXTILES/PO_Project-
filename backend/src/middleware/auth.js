@@ -32,10 +32,26 @@ export const REFRESH_TOKEN_MINUTES = parseDurationMinutes(
   60
 );
 
-// An active access token must not be logged out and must have activity within ACCESS_TOKEN_MINUTES
+// Server-side inactivity limit: a session with no authenticated request for
+// SESSION_IDLE_MINUTES (default 30) is rejected. Matches the client's 30-minute
+// auto-logout, so an idle tab is signed out on both sides.
+export const SESSION_IDLE_MINUTES = parseDurationMinutes(process.env.SESSION_IDLE_MINUTES, 30);
+
+// Absolute lifetime from login regardless of activity (SESSION_MAX_AGE_HOURS, default 12h).
+export const SESSION_MAX_MINUTES = parseDurationMinutes(
+  process.env.SESSION_MAX_AGE_HOURS ? `${process.env.SESSION_MAX_AGE_HOURS}h` : null,
+  12 * 60
+);
+
+// SQL condition shared by request authentication and token refresh.
+export const SESSION_ALIVE_SQL = `logout_at IS NULL
+     AND last_seen_at > (UTC_TIMESTAMP(6) - INTERVAL ${SESSION_IDLE_MINUTES} MINUTE)
+     AND login_at > (UTC_TIMESTAMP(6) - INTERVAL ${SESSION_MAX_MINUTES} MINUTE)`;
+
+// An active session is not logged out, was used within the idle window and is
+// younger than the absolute lifetime.
 const ACTIVE_SESSION_SQL = `SELECT user_id FROM user_sessions
-   WHERE token_hash = $1 AND logout_at IS NULL
-     AND last_seen_at > (UTC_TIMESTAMP(6) - INTERVAL ${ACCESS_TOKEN_MINUTES} MINUTE)
+   WHERE token_hash = $1 AND ${SESSION_ALIVE_SQL}
    LIMIT 1`;
 
 export async function verifyToken(token) {

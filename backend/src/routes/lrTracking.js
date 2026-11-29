@@ -9,13 +9,49 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { query, withTransaction, newId, pool } from '../config/db.js';
-import { authenticate } from '../middleware/auth.js';
-import { ah, badRequest, notFound } from '../utils/httpError.js';
+import { authenticate, requirePermission } from '../middleware/auth.js';
+import { ah, badRequest, notFound, forbidden } from '../utils/httpError.js';
+import { LR_STORE_ALIASES } from '../utils/scope.js';
 import { logAudit } from '../utils/audit.js';
 import { extractRawText, parseLrDocumentText } from '../utils/lrOcr.js';
 import { getTransporterAdapter } from '../utils/transporters/index.js';
 
 const r = Router();
+
+// ─── Access control ─────────────────────────────────────────────────────────
+// lr.view   — dashboards, shipment lists, timelines
+// lr.manage — upload / confirm LR documents, live sync, manual events
+// receipt.create — confirm goods received at the store
+const LR_VIEW = requirePermission('lr.view');
+const LR_MANAGE = requirePermission('lr.manage');
+const LR_RECEIVE = requirePermission('receipt.create');
+
+// Store codes (both spellings: DVG and DAV) for the caller's divisions.
+// null = unrestricted (super admin).
+async function myStoreCodes(req) {
+  if (req.user.isSuperAdmin) return null;
+  const ids = (req.user.divisionIds || []).map(String);
+  if (!ids.length) return [];
+  const { rows } = await query('SELECT code FROM divisions WHERE id IN ($1)', [ids]);
+  return [...new Set(rows.flatMap((d) => [d.code, LR_STORE_ALIASES[d.code]].filter(Boolean)))];
+}
+
+// SQL fragment limiting shipments to the caller's stores. Shipments whose store
+// could not be determined stay visible so someone can assign them.
+async function lrScopeSql(req, params, col = 'destination_store') {
+  const stores = await myStoreCodes(req);
+  if (stores === null) return 'TRUE';
+  params.push(stores.length ? stores : ['__none__']);
+  return `(${col} IN (${params.length}) OR ${col} IS NULL OR ${col} = '')`;
+}
+
+async function assertShipmentInScope(req, shipment) {
+  const stores = await myStoreCodes(req);
+  if (stores === null || !shipment?.destination_store) return;
+  if (!stores.includes(String(shipment.destination_store).toUpperCase())) {
+    throw forbidden('This shipment belongs to a location outside your assigned scope');
+  }
+}
 
 // Ensure upload directory exists
 const UPLOAD_BASE = path.resolve(process.cwd(), 'uploads', 'lr');
@@ -71,7 +107,9 @@ const podUpload = multer({
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. GET /api/lr/dashboard — Advanced Location-Wise & Overall Dashboard Stats
 // ─────────────────────────────────────────────────────────────────────────────
-r.get('/dashboard', authenticate, ah(async (req, res) => {
+r.get('/dashboard', authenticate, LR_VIEW, ah(async (req, res) => {
+  const scopeParams = [];
+  const scope = await lrScopeSql(req, scopeParams);
   // Overall system counts
   const { rows: [overall] } = await query(`
     SELECT
@@ -85,7 +123,8 @@ r.get('/dashboard', authenticate, ah(async (req, res) => {
       SUM(CASE WHEN current_status IN ('booked', 'dispatched') AND store_received_status = 'pending' THEN 1 ELSE 0 END) AS total_pending,
       SUM(CASE WHEN current_status = 'exception' THEN 1 ELSE 0 END) AS total_exceptions
     FROM lr_tracking
-  `);
+    WHERE ${scope}
+  `, scopeParams);
 
   // Location-wise statistics (BEL – Belagavi, DAV – Davanagere, SHI – Shivamogga)
   const { rows: locRows } = await query(`
@@ -99,8 +138,9 @@ r.get('/dashboard', authenticate, ah(async (req, res) => {
       SUM(CASE WHEN current_status = 'delayed' THEN 1 ELSE 0 END) AS delayed_count,
       SUM(CASE WHEN current_status = 'exception' THEN 1 ELSE 0 END) AS exceptions
     FROM lr_tracking
+    WHERE ${scope}
     GROUP BY destination_store
-  `);
+  `, scopeParams);
 
   const locationStats = {
     BEL: { code: 'BEL', name: 'Belagavi', total: 0, booked_today: 0, dispatched: 0, in_transit: 0, received: 0, delayed: 0, exceptions: 0 },
@@ -135,9 +175,10 @@ r.get('/dashboard', authenticate, ah(async (req, res) => {
       SUM(CASE WHEN current_status IN ('in_transit', 'at_hub', 'out_for_delivery') THEN 1 ELSE 0 END) AS active_in_transit,
       SUM(CASE WHEN current_status = 'delivered' OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS delivered
     FROM lr_tracking
+    WHERE ${scope}
     GROUP BY transporter_code, transporter_name
     ORDER BY total_shipments DESC
-  `);
+  `, scopeParams);
 
   // Daily trends for the last 7 days
   const { rows: dailyTrends } = await query(`
@@ -146,10 +187,10 @@ r.get('/dashboard', authenticate, ah(async (req, res) => {
       COUNT(*) AS uploaded,
       SUM(CASE WHEN current_status IN ('delivered', 'received') OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS delivered
     FROM lr_tracking
-    WHERE created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY)
+    WHERE created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY) AND ${scope}
     GROUP BY DATE(created_at)
     ORDER BY date_label ASC
-  `);
+  `, scopeParams);
 
   res.json({
     overall: {
@@ -183,7 +224,7 @@ r.get('/dashboard', authenticate, ah(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. POST /api/lr/upload — OCR Process Document (Camera or Gallery)
 // ─────────────────────────────────────────────────────────────────────────────
-r.post('/upload', authenticate, upload.single('document'), ah(async (req, res) => {
+r.post('/upload', authenticate, LR_MANAGE, upload.single('document'), ah(async (req, res) => {
   if (!req.file) throw badRequest('No file uploaded.');
 
   const filePath = req.file.path;
@@ -261,7 +302,7 @@ r.post('/upload', authenticate, upload.single('document'), ah(async (req, res) =
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. POST /api/lr/confirm — Save Verified LR, Document, and Link to PO
 // ─────────────────────────────────────────────────────────────────────────────
-r.post('/confirm', authenticate, ah(async (req, res) => {
+r.post('/confirm', authenticate, LR_MANAGE, ah(async (req, res) => {
   const {
     fileUrl, originalFilename, mimeType, fileSize, sha256Hash,
     lrNumber, transporterCode, transporterName, poId,
@@ -409,7 +450,7 @@ r.post('/confirm', authenticate, ah(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. GET /api/lr/shipments — Paginated List with Advanced Search & Filters
 // ─────────────────────────────────────────────────────────────────────────────
-r.get('/shipments', authenticate, ah(async (req, res) => {
+r.get('/shipments', authenticate, LR_VIEW, ah(async (req, res) => {
   const {
     search = '', status = '', destination = '', transporter = '',
     dateRange = '', from = '', to = '',
@@ -460,6 +501,7 @@ r.get('/shipments', authenticate, ah(async (req, res) => {
     conditions.push(`DATE(t.created_at) BETWEEN $${params.length - 1} AND $${params.length}`);
   }
 
+  conditions.push(await lrScopeSql(req, params, 't.destination_store'));
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const p = Math.max(1, parseInt(page, 10));
   const ps = Math.min(100, Math.max(5, parseInt(pageSize, 10)));
@@ -503,7 +545,7 @@ r.get('/shipments', authenticate, ah(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. GET /api/lr/shipments/:id — Full Details, Milestones Timeline & Proofs
 // ─────────────────────────────────────────────────────────────────────────────
-r.get('/shipments/:id', authenticate, ah(async (req, res) => {
+r.get('/shipments/:id', authenticate, LR_VIEW, ah(async (req, res) => {
   const { id } = req.params;
   const { rows: [shipment] } = await query(`
     SELECT
@@ -524,6 +566,7 @@ r.get('/shipments/:id', authenticate, ah(async (req, res) => {
   `, [id]);
 
   if (!shipment) throw notFound('Shipment record not found');
+  await assertShipmentInScope(req, shipment);
 
   // Timeline events
   const { rows: events } = await query(`
@@ -569,13 +612,14 @@ r.get('/shipments/:id', authenticate, ah(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 6. POST /api/lr/shipments/:id/track — Live Transporter Tracking Execution
 // ─────────────────────────────────────────────────────────────────────────────
-r.post('/shipments/:id/track', authenticate, ah(async (req, res) => {
+r.post('/shipments/:id/track', authenticate, LR_MANAGE, ah(async (req, res) => {
   const { id } = req.params;
   const { rows: [shipment] } = await query(
     'SELECT * FROM lr_tracking WHERE id = $1 LIMIT 1',
     [id]
   );
   if (!shipment) throw notFound('Shipment not found');
+  await assertShipmentInScope(req, shipment);
 
   const { rows: [transporterConfig] } = await query(
     'SELECT * FROM transporter_integrations WHERE code = $1 LIMIT 1',
@@ -657,13 +701,14 @@ r.post('/shipments/:id/track', authenticate, ah(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 7. POST /api/lr/shipments/:id/events — Add Manual Tracking Milestone
 // ─────────────────────────────────────────────────────────────────────────────
-r.post('/shipments/:id/events', authenticate, ah(async (req, res) => {
+r.post('/shipments/:id/events', authenticate, LR_MANAGE, ah(async (req, res) => {
   const { id } = req.params;
   const { status, location, remarks } = req.body || {};
   if (!status || !status.trim()) throw badRequest('Status milestone is required.');
 
-  const { rows: [shipment] } = await query('SELECT id FROM lr_tracking WHERE id = $1 LIMIT 1', [id]);
+  const { rows: [shipment] } = await query('SELECT id, destination_store FROM lr_tracking WHERE id = $1 LIMIT 1', [id]);
   if (!shipment) throw notFound('Shipment not found');
+  await assertShipmentInScope(req, shipment);
 
   const evId = newId();
   await withTransaction(async (tx) => {
@@ -690,7 +735,7 @@ r.post('/shipments/:id/events', authenticate, ah(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 8. POST /api/lr/shipments/:id/receive — Store Goods Receiving & POD Upload
 // ─────────────────────────────────────────────────────────────────────────────
-r.post('/shipments/:id/receive', authenticate, podUpload.array('proofs', 5), ah(async (req, res) => {
+r.post('/shipments/:id/receive', authenticate, LR_RECEIVE, podUpload.array('proofs', 5), ah(async (req, res) => {
   const { id } = req.params;
   const {
     packagesExpected, packagesReceived, packagesDamaged = 0, packagesMissing = 0,
@@ -699,6 +744,7 @@ r.post('/shipments/:id/receive', authenticate, podUpload.array('proofs', 5), ah(
 
   const { rows: [shipment] } = await query('SELECT * FROM lr_tracking WHERE id = $1 LIMIT 1', [id]);
   if (!shipment) throw notFound('Shipment not found');
+  await assertShipmentInScope(req, shipment);
 
   const empName = receivingEmployeeName?.trim() || req.user.fullName || req.user.username;
   const expected = parseInt(packagesExpected, 10) || shipment.package_count || 1;
@@ -785,12 +831,12 @@ r.post('/shipments/:id/receive', authenticate, podUpload.array('proofs', 5), ah(
 // ─────────────────────────────────────────────────────────────────────────────
 // 9. GET /api/lr/transporters & locations
 // ─────────────────────────────────────────────────────────────────────────────
-r.get('/transporters', authenticate, ah(async (req, res) => {
+r.get('/transporters', authenticate, LR_VIEW, ah(async (req, res) => {
   const { rows } = await query('SELECT code, name, tracking_url_template, is_active FROM transporter_integrations ORDER BY name ASC');
   res.json({ transporters: rows });
 }));
 
-r.get('/locations', authenticate, ah(async (req, res) => {
+r.get('/locations', authenticate, LR_VIEW, ah(async (req, res) => {
   const { rows } = await query('SELECT code, name, city, state, address FROM shipment_locations ORDER BY code ASC');
   res.json({ locations: rows });
 }));
