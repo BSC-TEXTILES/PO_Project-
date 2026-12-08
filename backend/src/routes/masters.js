@@ -307,11 +307,32 @@ r.post('/colours', MANAGE_COLOURS, ah(async (req, res) => {
 
   const dup = await query(`SELECT id FROM colours WHERE lower(name) = lower($1)`, [name]); // §9.2 duplicate guard
   if (dup.rows[0]) throw badRequest(`Colour "${name}" already exists (anti-duplicate check)`, { existingId: dup.rows[0].id });
+
+  // `code` is UNIQUE. Deriving it from the first 12 characters of the name made any
+  // two colours that share a prefix collide ("Navy Blue Premium" and "Navy Blue
+  // Deluxe" both became NAVY-BLUE-PR and the second insert failed). Slug the whole
+  // name and take the first free numeric suffix; an explicit code that is taken is
+  // reported as a readable error instead of a raw duplicate-key failure.
+  let colourCode = (code || name).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'COLOUR';
+  if (code) {
+    const { rows: clash } = await query(`SELECT id FROM colours WHERE code = $1`, [colourCode]);
+    if (clash[0]) throw badRequest(`Colour code "${colourCode}" is already in use — choose a different code`, { existingId: clash[0].id });
+  } else {
+    const { rows: taken } = await query(
+      `SELECT code FROM colours WHERE code = $1 OR code LIKE $2`, [colourCode, `${colourCode}-%`]);
+    if (taken.some((row) => row.code === colourCode)) {
+      const used = new Set(taken.map((row) => row.code));
+      let suffix = 2;
+      while (used.has(`${colourCode}-${suffix}`)) suffix += 1;
+      colourCode = `${colourCode}-${suffix}`;
+    }
+  }
+
   const newColourId = newId();
   await query(
     `INSERT INTO colours (id, code, name, colour_family, swatch_hex, is_custom)
      VALUES ($6, $1,$2,$3,$4,$5)`,
-    [code || name.toUpperCase().replace(/\s+/g, '-').slice(0, 12), name, colourFamily || null, swatchHex || null, !!isCustom, newColourId]);
+    [colourCode, name, colourFamily || null, swatchHex || null, !!isCustom, newColourId]);
   const { rows } = await query(`SELECT * FROM colours WHERE id = $1`, [newColourId]);
   res.status(201).json({ data: rows[0] });
 }));
