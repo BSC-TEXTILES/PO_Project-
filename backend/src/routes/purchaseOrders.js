@@ -90,10 +90,17 @@ const BRAND_SNAPSHOT_SQL = (b) => `JSON_OBJECT(
   'brand_code', ${b}.brand_code, 'manufacturer', ${b}.manufacturer, 'valid_from', ${b}.valid_from,
   'valid_to', ${b}.valid_to, 'status', ${b}.status, 'created_at', ${b}.created_at, 'updated_at', ${b}.updated_at,
   'logo_url', ${b}.logo_url, 'image_url', ${b}.image_url, 'description', ${b}.description)`;
-const COLOUR_SNAPSHOT_SQL = (c) => `JSON_OBJECT(
+// MariaDB has no CAST(… AS JSON) (that is MySQL-only syntax and raises ER_PARSE_ERROR),
+// and its JSON type is an alias for LONGTEXT, so a real JSON boolean is written by
+// emitting an unguessable sentinel string inside JSON_OBJECT() and swapping the quoted
+// sentinel for the bare literal afterwards. The stored document stays valid JSON with
+// `"is_custom": true|false` on both MariaDB and MySQL.
+const JSON_BOOL_SENTINEL = '"__POMS_BOOL_7c1f__"';
+const COLOUR_SNAPSHOT_SQL = (c) => `REPLACE(JSON_OBJECT(
   'id', ${c}.id, 'code', ${c}.code, 'name', ${c}.name, 'colour_family', ${c}.colour_family,
-  'swatch_hex', ${c}.swatch_hex, 'is_custom', IF(${c}.is_custom, CAST('true' AS JSON), CAST('false' AS JSON)),
-  'status', ${c}.status, 'image_url', ${c}.image_url, 'description', ${c}.description)`;
+  'swatch_hex', ${c}.swatch_hex, 'is_custom', '__POMS_BOOL_7c1f__',
+  'status', ${c}.status, 'image_url', ${c}.image_url, 'description', ${c}.description),
+  ${JSON_BOOL_SENTINEL}, IF(${c}.is_custom, 'true', 'false'))`;
 
 // §20.3 historical snapshot principle (SYS-02): freeze display values into the PO.
 async function writeSnapshots(client, poId) {
@@ -349,11 +356,11 @@ const PO_POLICY_DEFAULTS = { gst_percent: 18, max_discount_percent: 15, max_marg
 
 // ---------- GET /api/purchase-orders — list (RB-018 scoped) ----------
 r.get('/', PO_VIEW, ah(async (req, res) => {
-  const { divisionId, departmentId, sectionId, status, supplierId, search, from, to, page = 1, pageSize = 20 } = req.query;
+  const { divisionId, departmentId, sectionId, status, supplierId, search, from, to, page = 1, pageSize, limit: limitParam } = req.query;
 
 
   const clauses = []; const params = [];
-  if (!req.user.isSuperAdmin) { params.push(req.user.divisionIds); clauses.push(`po.division_id IN ($${params.length})`); }
+  if (!req.user.isSuperAdmin) { params.push(req.user.divisionIds || []); clauses.push(`po.division_id IN ($${params.length})`); }
   if (!req.user.isSuperAdmin && (req.user.sectionIds || []).length) {
     params.push(req.user.sectionIds);
     clauses.push(`po.section_id IN ($${params.length})`);
@@ -370,8 +377,9 @@ r.get('/', PO_VIEW, ah(async (req, res) => {
     clauses.push(`(po.po_number LIKE $${params.length} OR sup.company_name LIKE $${params.length} OR s.name LIKE $${params.length} OR d.name LIKE $${params.length} OR d.code LIKE $${params.length} OR po.lr_number LIKE $${params.length})`);
   }
   const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
-  const limit = Math.min(Number(pageSize) || 20, 100);
-  const offset = (Math.max(Number(page), 1) - 1) * limit;
+  const limit = Math.min(100, Math.max(1, parseInt(pageSize || limitParam, 10) || 20));
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const offset = (safePage - 1) * limit;
   params.push(limit, offset);
   const { rows } = await query(
     `SELECT po.id, po.po_number, po.version, po.po_date, po.status, po.grand_total, po.subtotal,
@@ -380,18 +388,18 @@ r.get('/', PO_VIEW, ah(async (req, res) => {
             dep.name AS department_name, s.name AS section_name, sup.company_name AS supplier_name,
             (SELECT COALESCE(SUM(total_quantity),0) FROM purchase_order_items i WHERE i.po_id = po.id) AS total_quantity
        FROM purchase_orders po
-       JOIN divisions d ON d.id = po.division_id
-       JOIN departments dep ON dep.id = po.department_id
-       JOIN sections s ON s.id = po.section_id
-       JOIN suppliers sup ON sup.id = po.supplier_id
+       LEFT JOIN divisions d ON d.id = po.division_id
+       LEFT JOIN departments dep ON dep.id = po.department_id
+       LEFT JOIN sections s ON s.id = po.section_id
+       LEFT JOIN suppliers sup ON sup.id = po.supplier_id
        ${where} ORDER BY po.created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
   const { rows: [{ count }] } = await query(
     `SELECT count(*) AS count FROM purchase_orders po
-       JOIN divisions d ON d.id = po.division_id
-       JOIN departments dep ON dep.id = po.department_id
-       JOIN suppliers sup ON sup.id = po.supplier_id
-       JOIN sections s ON s.id = po.section_id ${where}`, params.slice(0, params.length - 2));
-  res.json({ data: rows, total: count, page: Number(page), pageSize: limit });
+       LEFT JOIN divisions d ON d.id = po.division_id
+       LEFT JOIN departments dep ON dep.id = po.department_id
+       LEFT JOIN suppliers sup ON sup.id = po.supplier_id
+       LEFT JOIN sections s ON s.id = po.section_id ${where}`, params.slice(0, params.length - 2));
+  res.json({ data: rows, total: count, page: safePage, pageSize: limit });
 }));
 
 // ---------- POST /api/purchase-orders — create draft (§12.2 guided steps) ----------

@@ -157,3 +157,27 @@
 - Requires an existing import in `awaiting_confirmation` status. Re-parses the staged file and returns `{ data: { importId, preview } }` with mapped records and validation results; does not apply product changes.
 - Returns 400 for a missing/invalid mapping or non-reviewable status, and 404 for an unknown import session.
 - Apply changes separately through `POST /api/import/:id/confirm`; confirmation revalidates records and locks the history row transactionally to prevent concurrent duplicate application.
+
+---
+
+## Master Data — Products
+
+### GET `/api/products/:id`
+- **Auth**: Bearer Token (`masters.view`)
+- **Description**: Full product record used by the product detail page and the edit form: master row, `brand_name`, `manufacturer`, `category_name`, `section_name`, `department_name`, plus `colours[]`, `sizes[]` and `images[]` (`{ id, file_name, mime_type, size_bytes, storage_key, url, is_primary, sort_order }`).
+- **Response `200 OK`**: `{ "data": { ...product, "colours": [], "sizes": [], "images": [] } }`
+- **Errors**: `404` unknown product id.
+
+### POST `/api/products` and PATCH `/api/products/:id`
+- **Auth**: Bearer Token (`masters.manage` / `products.create` / `products.edit`)
+- **Write contract**: `sku`, `name`, `description`, `brandId`, `sectionId`, `categoryId`, `subcategoryId`, `productTypeId`, `attributes`, `hsnSac`, `taxCategory`, `purchasePrice`, `sellingPrice`, `gender`, `collection`, `material`, `pattern`, `fit`, `neckType`, `sleeveType`, `season`, `manualSize`, `colourIds[]`, `sizeIds[]`.
+- `profit_amount` / `profit_margin` are always recomputed server-side from the prices.
+- The product row and its `product_colours` / `product_sizes` links are written in one transaction; `colourIds` / `sizeIds` replace the existing links when those arrays are present.
+- PATCH updates only the fields present in the body and returns the same shape as `GET /api/products/:id`.
+
+## Public Boot Flags
+
+### GET `/api/settings/public`
+- **Auth**: Public (no token) — registered before the auth middleware.
+- **Description**: Flags the login/tracking bootstrap needs before a session exists. Exposes no private data.
+- **Response `200 OK`**: `{ "demoMode": false, "demoAccounts": [] }` (`demoMode` follows the `DEMO_MODE` environment variable).

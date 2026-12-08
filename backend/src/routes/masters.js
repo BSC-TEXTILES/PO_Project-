@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { query, withTransaction, pool, newId, nextNumber } from '../config/db.js';
 import { authenticate, requirePermission, requireAnyPermission } from '../middleware/auth.js';
-import { badRequest, ah } from '../utils/httpError.js';
+import { badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 import { computeProductProfit } from '../utils/pricing.js';
 import { generateBrandQR } from '../utils/qrCode.js';
@@ -578,42 +578,137 @@ r.get('/products', VIEW, ah(async (req, res) => {
   res.json({ data: rows, total: Number(count), page: pageNum, pageSize: limit, sectionCounts });
 }));
 
+// Product facets live in link tables (product_colours / product_sizes). They are
+// always written in the same transaction as the product row, so a product is
+// never persisted half-saved (attributes without its colours/sizes).
+async function linkProductFacets(client, productId, colourIds, sizeIds) {
+  if (Array.isArray(colourIds)) {
+    await client.query('DELETE FROM product_colours WHERE product_id = $1', [productId]);
+    for (const colourId of [...new Set(colourIds.filter(Boolean))]) {
+      await client.query('INSERT INTO product_colours (product_id, colour_id) VALUES ($1, $2)', [productId, colourId]);
+    }
+  }
+  if (Array.isArray(sizeIds)) {
+    await client.query('DELETE FROM product_sizes WHERE product_id = $1', [productId]);
+    for (const sizeId of [...new Set(sizeIds.filter(Boolean))]) {
+      await client.query('INSERT INTO product_sizes (product_id, size_id) VALUES ($1, $2)', [productId, sizeId]);
+    }
+  }
+}
+
+// Full product record (master row + brand/section/category joins + facets) — the
+// shape the product detail page and the edit form both read.
+async function loadProduct(id) {
+  const { rows } = await query(
+    `SELECT p.*, b.brand_name, b.brand_number, b.manufacturer,
+            b.manufacturer AS manufacturer_name,
+            c.name AS category_name, s.name AS section_name,
+            dep.name AS department_name, dep.id AS department_id,
+            pt.name AS product_type_name
+       FROM products p
+       JOIN brands b ON b.id = p.brand_id
+       JOIN sections s ON s.id = p.section_id
+       JOIN departments dep ON dep.id = s.department_id
+       LEFT JOIN categories c ON c.id = p.category_id
+       LEFT JOIN product_types pt ON pt.id = p.product_type_id
+      WHERE p.id = $1`, [id]);
+  const product = rows[0];
+  if (!product) throw notFoundError('Product not found');
+  const [colours, sizes, images] = await Promise.all([
+    query(`SELECT c.id, c.code, c.name, c.colour_family, c.swatch_hex, c.is_custom
+             FROM product_colours pc JOIN colours c ON c.id = pc.colour_id
+            WHERE pc.product_id = $1 ORDER BY c.name`, [id]).then((r) => r.rows),
+    query(`SELECT s.id, s.label, s.numeric_value, s.display_order
+             FROM product_sizes ps JOIN sizes s ON s.id = ps.size_id
+            WHERE ps.product_id = $1 ORDER BY s.display_order, s.label`, [id]).then((r) => r.rows),
+    query(`SELECT id, file_name, mime_type, size_bytes, storage_key, is_primary, sort_order, uploaded_at
+             FROM product_images WHERE product_id = $1
+            ORDER BY is_primary DESC, sort_order, uploaded_at`, [id]).then((r) => r.rows),
+  ]);
+  return { ...product, colours, sizes, images: images.map((x) => ({ ...x, url: publicUrl(x.storage_key) })) };
+}
+
+// Single product — used by /products/:id (detail page) and /products/:id/edit (edit form).
+r.get('/products/:id', VIEW, ah(async (req, res) => {
+  res.json({ data: await loadProduct(req.params.id) });
+}));
+
 r.post('/products', requireAnyPermission(['masters.manage', 'products.create']), ah(async (req, res) => {
-  const { sku, name, description, brandId, sectionId, categoryId, attributes, hsnSac, taxCategory, purchasePrice, sellingPrice } = req.body || {};
+  const {
+    sku, name, description, brandId, sectionId, categoryId, subcategoryId, productTypeId,
+    attributes, hsnSac, taxCategory, purchasePrice, sellingPrice,
+    gender, collection, material, pattern, fit, neckType, sleeveType, season, manualSize,
+    colourIds, sizeIds,
+  } = req.body || {};
   if (!sku || !name || !brandId || !sectionId) throw badRequest('sku, name, brandId, sectionId are required');
 
 
-  const row = await withTransaction(async (client) => {
+  const createdId = await withTransaction(async (client) => {
     const year = new Date().getFullYear();
     const newProductId = newId();
     const productSerial = await nextNumber(client, 'PRD', null, year);
-    const { profitAmount, profitMargin } = computeProductProfit(purchasePrice, sellingPrice);
+    const { profitAmount, profitMargin } = computeProductProfit(Number(purchasePrice) || 0, Number(sellingPrice) || 0);
     await client.query(
-      `INSERT INTO products (id, product_serial, sku, name, description, brand_id, section_id, category_id, attributes, hsn_sac, tax_category, purchase_price, selling_price, profit_amount, profit_margin)
-       VALUES ($13, $1, $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,$15)`,
-      [productSerial, sku, name, description || null, brandId, sectionId, categoryId || null,
+      `INSERT INTO products (id, product_serial, sku, name, description, brand_id, section_id,
+              category_id, subcategory_id, product_type_id, attributes, hsn_sac, tax_category,
+              purchase_price, selling_price, profit_amount, profit_margin,
+              gender, collection, material, pattern, fit, neck_type, sleeve_type, season, manual_size)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+      [newProductId, productSerial, sku, name, description || null, brandId, sectionId,
+       categoryId || null, subcategoryId || null, productTypeId || null,
        attributes ? JSON.stringify(attributes) : '{}', hsnSac || null, taxCategory || null,
-       purchasePrice || null, sellingPrice || null, newProductId, profitAmount, profitMargin]);
-    const { rows } = await client.query(`SELECT * FROM products WHERE id = $1`, [newProductId]);
-    await logAudit(client, { userId: req.user.id, role: req.user.roles.join(','), actionType: 'create', entityType: 'product', entityId: rows[0].id, afterValue: { sku, name } });
-    return rows[0];
+       Number(purchasePrice) || 0, Number(sellingPrice) || 0, profitAmount, profitMargin,
+       gender || 'men', collection || 'mens_wear', material || null, pattern || null,
+       fit || null, neckType || null, sleeveType || null, season || null, manualSize || null]);
+    await linkProductFacets(client, newProductId, colourIds, sizeIds);
+    await logAudit(client, { userId: req.user.id, role: req.user.roles.join(','), actionType: 'create', entityType: 'product', entityId: newProductId, afterValue: { sku, name } });
+    return newProductId;
   });
-  res.status(201).json({ data: row });
+  res.status(201).json({ data: await loadProduct(createdId) });
 }));
 
+// Product edit. Every field the edit form submits is persisted (the previous
+// version silently dropped prices, material, gender, season, neck/sleeve, sizes,
+// colours…), and the row + its link tables are written in one transaction.
 r.patch('/products/:id', requireAnyPermission(['masters.manage', 'products.edit']), ah(async (req, res) => {
-  const { name, description, categoryId, attributes, hsnSac, status } = req.body || {};
+  const b = req.body || {};
+  const { rows: [current] } = await query('SELECT * FROM products WHERE id = $1', [req.params.id]);
+  if (!current) throw notFoundError('Product not found');
 
+  const EDITABLE = {
+    name: 'name', description: 'description', categoryId: 'category_id',
+    subcategoryId: 'subcategory_id', productTypeId: 'product_type_id',
+    hsnSac: 'hsn_sac', taxCategory: 'tax_category', status: 'status',
+    gender: 'gender', collection: 'collection', material: 'material', pattern: 'pattern',
+    fit: 'fit', neckType: 'neck_type', sleeveType: 'sleeve_type', season: 'season',
+    manualSize: 'manual_size',
+  };
 
-  await query(
-    `UPDATE products SET name=COALESCE($2,name), description=COALESCE($3,description),
-            category_id=COALESCE($4,category_id), attributes=COALESCE($5,attributes),
-            hsn_sac=COALESCE($6,hsn_sac), status=COALESCE($7,status) WHERE id=$1`,
-    [req.params.id, name || null, description || null, categoryId || null,
-     attributes ? JSON.stringify(attributes) : null, hsnSac || null, status || null]);
-  const { rows } = await query(`SELECT * FROM products WHERE id = $1`, [req.params.id]);
-  if (!rows[0]) throw badRequest('Product not found');
-  res.json({ data: rows[0] });
+  const sets = []; const params = [req.params.id];
+  for (const [field, column] of Object.entries(EDITABLE)) {
+    if (b[field] === undefined) continue;
+    params.push(b[field] === '' ? null : b[field]);
+    sets.push(`${column} = $${params.length}`);
+  }
+  if (b.attributes !== undefined) {
+    params.push(JSON.stringify(b.attributes ?? {}));
+    sets.push(`attributes = $${params.length}`);
+  }
+  if (b.purchasePrice !== undefined || b.sellingPrice !== undefined) {
+    const pp = Number(b.purchasePrice === undefined ? current.purchase_price : b.purchasePrice) || 0;
+    const sp = Number(b.sellingPrice === undefined ? current.selling_price : b.sellingPrice) || 0;
+    const { profitAmount, profitMargin } = computeProductProfit(pp, sp);
+    params.push(pp, sp, profitAmount, profitMargin);
+    sets.push(`purchase_price = $${params.length - 3}`, `selling_price = $${params.length - 2}`,
+      `profit_amount = $${params.length - 1}`, `profit_margin = $${params.length}`);
+  }
+
+  await withTransaction(async (client) => {
+    if (sets.length) await client.query(`UPDATE products SET ${sets.join(', ')} WHERE id = $1`, params);
+    await linkProductFacets(client, req.params.id, b.colourIds, b.sizeIds);
+  });
+
+  res.json({ data: await loadProduct(req.params.id) });
 }));
 
 // ---------- SUPPLIERS / DEALERS (§11.1 + §11.2 ledger) ----------

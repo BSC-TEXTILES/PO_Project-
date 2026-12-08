@@ -5,7 +5,15 @@ import { badRequest, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 const r = Router();
 
-// All misc routes require authentication
+// Public boot flags for the unauthenticated login/tracking page. It must be
+// registered BEFORE the auth middleware below: the client asks for it before a
+// token exists (the response carries no private or per-user data).
+r.get('/settings/public', ah(async (req, res) => {
+  const demoMode = String(process.env.DEMO_MODE ?? '').toLowerCase() === 'true';
+  res.json({ demoMode, demoAccounts: [] });
+}));
+
+// All other misc routes require authentication
 r.use(authenticate);
 
 // ---------- AUDIT (§17.1, AU-01) — immutable, filterable ----------
