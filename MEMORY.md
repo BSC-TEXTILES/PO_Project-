@@ -37,6 +37,27 @@
 - **Also fixed**: `GET /api/settings/public` (public boot flags used by the login/tracking bootstrap) was called by the frontend but never implemented; it is now registered before the auth middleware in `misc.js`.
 - **Known gap**: `frontend/src/pages/AuctionPage.jsx` (supplier bidding, §21.1) is not routed in `App.jsx`, calls `/api/api/auctions` (double prefix), and has no backend routes or tables. It is dead code, not a working module.
 
+### 1.7 MariaDB Rejects MySQL's `->>` JSON Operator (PO detail + reports 500)
+- **Problem**: `GET /api/purchase-orders/:id`, the PO export bundle and `GET /api/reports/men-summary` failed with `ER_PARSE_ERROR` near `>>` on MariaDB.
+- **Root Cause**: the queries unwrapped snapshot columns with `i.product_snapshot->>'$.name'`. The `->` / `->>` arrow operators are MySQL syntax; MariaDB only added them in **13.1**, so on 12.3 they are a parse error.
+- **Resolution**: all snapshot reads now use `JSON_UNQUOTE(JSON_EXTRACT(col, '$.key'))`, which works on both engines (`backend/src/routes/purchaseOrders.js`, `backend/src/routes/reports.js`).
+- **Invariant**: never use `->` / `->>` in this codebase — use `JSON_EXTRACT()` / `JSON_UNQUOTE(JSON_EXTRACT())` / `JSON_VALUE()`.
+
+### 1.8 Company-Wide Document Numbers Repeated the Same Value (second product create → 409)
+- **Problem**: the first `POST /api/products` succeeded, every later one failed with `409 A record with this unique identifier already exists` (duplicate `product_serial`).
+- **Root Cause**: `nextNumber()` relied on `INSERT … ON DUPLICATE KEY UPDATE` against the unique key `(entity_type, division_id, seq_year)`. SQL unique indexes treat `NULL`s as distinct, so for company-wide counters (products pass `divisionId = null`) the key never matched: every call inserted a new row starting at 1 and returned `PRD-2026-00001` again.
+- **Resolution**: `nextNumber()` now looks the counter row up (`… FOR UPDATE`), increments it, and only inserts when it is genuinely missing (`backend/src/config/db.js`). Verified: two consecutive product creates returned `PRD-2026-00002` and `PRD-2026-00003`.
+
+### 1.9 `/api/settings/public` Was Shadowed by the `/api` Routers
+- **Problem**: the login/tracking bootstrap call always answered `401 Authentication required`.
+- **Root Cause**: the route was declared before `r.use(authenticate)` inside `misc.js`, but `misc.js` is mounted *after* routers such as `uploads.js`, `files.js` and `masters.js`, which are mounted on `/api` and run `r.use(authenticate)` for **every** `/api/*` request — so the public route was unreachable.
+- **Resolution**: the handler is exported from `misc.js` and registered directly in `app.js` (`app.get('/api/settings/public', publicSettings)`) ahead of those mounts.
+
+### 1.10 Colour `code` Collided on Shared Name Prefixes (409)
+- **Problem**: creating a second colour whose name shared a prefix with an existing one failed with a duplicate-key error.
+- **Root Cause**: `POST /api/colours` derived the unique `code` from `name` truncated to 12 characters, so `"Navy Blue Premium …"` and `"Navy Blue Deluxe …"` both became `NAVY-BLUE-PR`.
+- **Resolution**: the code is now slugged from the whole name (32 chars) with the first free numeric suffix when taken; an explicitly supplied duplicate code returns a readable 400 instead of a raw duplicate-key error.
+
 ---
 
 ## 2. Core Architectural Invariants (DO NOT VIOLATE)
