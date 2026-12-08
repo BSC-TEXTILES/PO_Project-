@@ -540,10 +540,10 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
 
   const items = (await query(
     `SELECT i.*, p.sku,
-            COALESCE(i.product_snapshot->>'$.name', p.name) AS product_name,
-            COALESCE(i.brand_snapshot->>'$.brand_name', b.brand_name) AS brand_name,
-            COALESCE(i.brand_snapshot->>'$.brand_number', b.brand_number) AS brand_number,
-            COALESCE(i.colour_snapshot->>'$.name', c.name) AS colour_name,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot, '$.name')), p.name) AS product_name,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_name')), b.brand_name) AS brand_name,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_number')), b.brand_number) AS brand_number,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.colour_snapshot, '$.name')), c.name) AS colour_name,
             (SELECT JSON_ARRAYAGG(JSON_OBJECT('sizeLabel', q.size_label, 'quantity', q.quantity))
                FROM purchase_order_quantities q WHERE q.po_item_id = i.id) AS quantities,
             (SELECT COALESCE(SUM(ri.accepted_qty),0) FROM receipt_items ri JOIN receipts rc ON rc.id = ri.receipt_id
@@ -610,10 +610,10 @@ async function getFullPOBundle(poId) {
 
   const items = (await query(
     `SELECT i.*, p.sku,
-            COALESCE(i.product_snapshot->>'$.name', p.name) AS product_name,
-            COALESCE(i.brand_snapshot->>'$.brand_name', b.brand_name) AS brand_name,
-            COALESCE(i.brand_snapshot->>'$.brand_number', b.brand_number) AS brand_number,
-            COALESCE(i.colour_snapshot->>'$.name', c.name) AS colour_name,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot, '$.name')), p.name) AS product_name,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_name')), b.brand_name) AS brand_name,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_number')), b.brand_number) AS brand_number,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.colour_snapshot, '$.name')), c.name) AS colour_name,
             (SELECT JSON_ARRAYAGG(JSON_OBJECT('sizeLabel', q.size_label, 'quantity', q.quantity))
                FROM purchase_order_quantities q WHERE q.po_item_id = i.id) AS quantities,
             (SELECT COALESCE(SUM(ri.accepted_qty),0) FROM receipt_items ri JOIN receipts rc ON rc.id = ri.receipt_id

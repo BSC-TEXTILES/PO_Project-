@@ -14,7 +14,7 @@ import approvalRoutes from './routes/approvals.js';
 import receiptRoutes from './routes/receipts.js';
 import inventoryRoutes from './routes/inventory.js';
 import reportRoutes from './routes/reports.js';
-import miscRoutes from './routes/misc.js';
+import miscRoutes, { publicSettings } from './routes/misc.js';
 import chatRoutes from './routes/chat.js';
 import uploadRoutes from './routes/uploads.js';
 import searchRoutes from './routes/search.js';
@@ -121,6 +121,11 @@ app.get('/api/health', async (req, res) => {
     version: '1.0.0',
   });
 });
+
+// Public boot flag for the login/tracking page. Registered ahead of the routers
+// mounted at '/api' below, because each of those runs authenticate() for every
+// /api request that reaches it (which would answer 401 before this route).
+app.get('/api/settings/public', publicSettings);
 
 // General per-IP budget for the whole API surface.
 app.use('/api', apiLimiter);

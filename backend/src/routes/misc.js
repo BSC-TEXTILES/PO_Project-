@@ -5,13 +5,15 @@ import { badRequest, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 const r = Router();
 
-// Public boot flags for the unauthenticated login/tracking page. It must be
-// registered BEFORE the auth middleware below: the client asks for it before a
-// token exists (the response carries no private or per-user data).
-r.get('/settings/public', ah(async (req, res) => {
+// Public boot flags for the unauthenticated login/tracking page (the response
+// carries no private or per-user data). Exported so app.js can register it ahead
+// of the /api routers: every router mounted at '/api' runs authenticate() for
+// all /api requests that pass through it, which would shadow this route.
+export function publicSettings(req, res) {
   const demoMode = String(process.env.DEMO_MODE ?? '').toLowerCase() === 'true';
   res.json({ demoMode, demoAccounts: [] });
-}));
+}
+r.get('/settings/public', publicSettings);
 
 // All other misc routes require authentication
 r.use(authenticate);
