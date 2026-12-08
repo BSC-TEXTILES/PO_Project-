@@ -48,7 +48,7 @@ const GETS = [
   '/api/company', '/api/files', '/api/videos', '/api/videos/meta', '/api/roles',
   '/api/roles/meta/permissions', '/api/chat/messages', '/api/search?q=shirt',
   '/api/reports/dashboard', '/api/reports/brand-wise', '/api/reports/calendar',
-  '/api/dashboard/data', '/api/dashboard/me', '/api/purchase-orders?limit=3',
+  '/api/dashboard/data?widgets=po_summary,lr_overview', '/api/dashboard/me', '/api/purchase-orders?limit=3',
   '/api/approvals/queue', '/api/receipts', '/api/inventory/balances',
   '/api/inventory/transactions', '/api/lr/dashboard', '/api/lr/shipments',
   '/api/lr/transporters', '/api/lr/locations', '/api/settings', '/api/audit-logs',
@@ -62,6 +62,21 @@ for (const p of GETS) {
 
 // ---- product create / detail / patch round trip (full field contract)
 const newSku = 'VERIFY-' + Date.now();
+// A second create must mint a different serial (regression: NULL-division numbering)
+const second = await call('POST', '/api/products', {
+  name: 'Serials Probe A ' + newSku, sku: 'PROBE-A-' + newSku, brandId: brand.id, sectionId: product.section_id,
+  purchasePrice: 100, sellingPrice: 150, colourIds: [], sizeIds: [],
+}, token);
+const second2 = await call('POST', '/api/products', {
+  name: 'Serials Probe B ' + newSku, sku: 'PROBE-B-' + newSku, brandId: brand.id, sectionId: product.section_id,
+  purchasePrice: 100, sellingPrice: 150, colourIds: [], sizeIds: [],
+}, token);
+const serialA = second.payload?.data?.product_serial; const serialB = second2.payload?.data?.product_serial;
+if (second.status === 201 && second2.status === 201 && serialA !== serialB) {
+  pass++; console.log(`   product serials increment: ${serialA} -> ${serialB}`);
+} else {
+  fails.push(`product serial numbering: A=${second.status}/${serialA} B=${second2.status}/${serialB} ${second2.payload?.error?.message || ''}`);
+}
 const createProduct = await call('POST', '/api/products', {
   name: 'Verification Shirt ' + newSku,
   sku: newSku,

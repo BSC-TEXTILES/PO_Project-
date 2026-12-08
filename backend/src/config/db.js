@@ -296,16 +296,34 @@ export async function fetchById(db, table, id, columns = '*') {
  */
 export async function nextNumber(db, entity, divisionId, year) {
   const prefix = `${entity}-${year}-`;
-  await db.query(
-    `INSERT INTO number_sequences (id, entity_type, division_id, seq_year, prefix, current_value)
-     VALUES (?, ?, ?, ?, ?, LAST_INSERT_ID(1))
-     ON DUPLICATE KEY UPDATE current_value = LAST_INSERT_ID(current_value + 1)`,
-    [newId(), entity, divisionId ?? null, year, prefix]);
-  const { rows: [{ v }] } = await db.query('SELECT LAST_INSERT_ID() AS v');
-  const { rows: [seq] } = await db.query(
-    'SELECT prefix FROM number_sequences WHERE entity_type = ? AND division_id <=> ? AND seq_year = ?',
-    [entity, divisionId ?? null, year]);
-  return `${seq?.prefix ?? prefix}${String(v).padStart(5, '0')}`;
+  const division = divisionId ?? null;
+  // The unique key is (entity_type, division_id, seq_year), and SQL unique indexes
+  // treat NULLs as distinct — so `ON DUPLICATE KEY UPDATE` can never match a row
+  // whose division is NULL (e.g. product serials, which are company-wide). Such a
+  // counter must be looked up and then incremented instead, otherwise every call
+  // inserts a fresh row at 1 and every caller gets the same number.
+  const { rows } = await db.query(
+    `SELECT id FROM number_sequences
+      WHERE entity_type = ? AND division_id <=> ? AND seq_year = ?
+      ORDER BY current_value DESC LIMIT 1 FOR UPDATE`,
+    [entity, division, year]);
+  let rowId = rows[0]?.id;
+  let value;
+  if (rowId) {
+    await db.query('UPDATE number_sequences SET current_value = LAST_INSERT_ID(current_value + 1) WHERE id = ?', [rowId]);
+    const { rows: [{ v }] } = await db.query('SELECT LAST_INSERT_ID() AS v');
+    value = v;
+  } else {
+    rowId = newId();
+    await db.query(
+      `INSERT INTO number_sequences (id, entity_type, division_id, seq_year, prefix, current_value)
+       VALUES (?, ?, ?, ?, ?, LAST_INSERT_ID(1))`,
+      [rowId, entity, division, year, prefix]);
+    const { rows: [{ v }] } = await db.query('SELECT LAST_INSERT_ID() AS v');
+    value = v;
+  }
+  const { rows: [seq] } = await db.query('SELECT prefix FROM number_sequences WHERE id = ?', [rowId]);
+  return `${seq?.prefix ?? prefix}${String(value).padStart(5, '0')}`;
 }
 
 /**
