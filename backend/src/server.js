@@ -14,7 +14,7 @@ async function probeDatabase() {
     const info = await ping();
     console.log(`✓ MySQL ${info.version} connected (database: ${info.database}) in ${info.ms} ms — database ready`);
     await ensureMigrations();
-    startLrSyncWorker(20);
+    startLrSyncWorker(5);
   } catch (e) {
     const reason = e.code === 'ECONNREFUSED'
       ? 'connection refused — MySQL service is not running'

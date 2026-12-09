@@ -8,7 +8,7 @@ import StatusChip from './StatusChip.jsx';
 export default function Invoice({ po, onClose }) {
   if (!po) return null;
   const qtyDisplay = (q) => (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px 6px', maxWidth: 220 }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px 4px', maxWidth: 160 }}>
       {Object.values(q || {}).map((x, idx) => (
         <span key={x.sizeLabel || idx} style={{ background: '#f1f5f9', padding: '1px 5px', borderRadius: 4, fontSize: 11, whiteSpace: 'nowrap' }}>
           <strong>{x.sizeLabel}</strong>:{x.quantity}
@@ -56,6 +56,7 @@ export default function Invoice({ po, onClose }) {
           </div>
         </div>
 
+        <div className="invoice-lines-wrap">
         <table className="grid invoice-lines">
           <thead>
             <tr><th>#</th><th>Product</th><th>Brand</th><th>Colour</th><th>Size quantities</th>
@@ -67,10 +68,10 @@ export default function Invoice({ po, onClose }) {
             {(po.items || []).map((it) => (
               <tr key={it.id}>
                 <td>{it.line_no}</td>
-                <td>{it.product_name}<div className="mono muted">{it.sku}</div></td>
+                <td className="inv-product">{it.product_name}<div className="mono muted inv-sku">{it.sku}</div></td>
                 <td>{it.brand_name}</td>
                 <td>{it.colour_name || '—'}</td>
-                <td className="mono" style={{ maxWidth: 200 }}>{qtyDisplay(it.quantities)}</td>
+                <td className="mono" style={{ maxWidth: 160 }}>{qtyDisplay(it.quantities)}</td>
                 <td className="num">{it.total_quantity}</td>
                 <td className="num"><Money value={it.purchase_price} /></td>
                 <td className="num">{it.margin_percent}%</td>
@@ -82,6 +83,7 @@ export default function Invoice({ po, onClose }) {
             ))}
           </tbody>
         </table>
+        </div>
 
         <div className="invoice-totals">
           <div><span>Total quantity</span><strong>{totalQty}</strong></div>

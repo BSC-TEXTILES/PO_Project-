@@ -9,6 +9,7 @@ import { fetchBrandImage } from '../utils/brandImage.js';
 import { logAudit } from '../utils/audit.js';
 import { notifyUsers, notifyRole } from '../utils/notify.js';
 import { generatePOCsv, generatePOPdf, generatePOListCsv } from '../utils/poExport.js';
+import { publicUrl } from '../utils/storage.js';
 import * as XLSX from 'xlsx';
 
 // Purchase Order engine — FRS §12 (PO requirements), §13 (commercials), §14 (governance), §31.1 (lifecycle).
@@ -637,10 +638,16 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
       `SELECT po.*, d.name AS division_name, d.code AS division_code, dep.name AS department_name,
               s.name AS section_name, s.id AS section_uuid,
               sup.company_name AS supplier_name, sup.code AS supplier_code, sup.gstin AS supplier_gstin,
-              sup.address AS supplier_address, sup.contact_person AS supplier_contact_person,
+              sup.pan AS supplier_pan, sup.address AS supplier_address, sup.contact_person AS supplier_contact_person,
               sup.mobile AS supplier_phone, sup.email AS supplier_email,
-              loc.name AS location_name, loc.address AS location_address,
-              u.full_name AS created_by_name, cu.full_name AS cancelled_by_name
+              sup.payment_terms AS supplier_payment_terms, sup.status AS supplier_status,
+              sup.internal_rating AS supplier_rating, sup.notes AS supplier_notes,
+              loc.name AS location_name, loc.code AS location_code, loc.address AS location_address,
+              loc.city AS location_city, loc.state AS location_state,
+              loc.contact_person AS location_contact_person, loc.phone AS location_phone,
+              u.full_name AS created_by_name, u.employee_id AS created_by_employee_id,
+              u.email AS created_by_email, u.designation AS created_by_designation,
+              cu.full_name AS cancelled_by_name, cu.employee_id AS cancelled_by_employee_id
          FROM purchase_orders po
          JOIN divisions d ON d.id = po.division_id
          JOIN departments dep ON dep.id = po.department_id
@@ -652,8 +659,16 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
         WHERE po.id = $1`, [po.id])
   ).rows;
 
-  const items = (await query(
-    `SELECT i.*, p.sku,
+  const rawItems = (await query(
+    `SELECT i.*, p.sku, p.product_serial, p.barcode, p.hsn_sac, p.tax_category,
+            p.material, p.pattern, p.fit, p.neck_type, p.sleeve_type, p.season, p.gender,
+            p.collection, p.manual_size, p.description AS product_description,
+            p.selling_price AS product_selling_price,
+            cat.name AS category_name, pt.name AS product_type_name,
+            b.manufacturer, b.logo_url AS brand_logo_url, b.image_url AS brand_image_url,
+            c.swatch_hex AS colour_hex,
+            (SELECT pi.storage_key FROM product_images pi WHERE pi.product_id = p.id
+              ORDER BY pi.is_primary DESC, pi.sort_order, pi.uploaded_at LIMIT 1) AS primary_image_key,
             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot, '$.name')), p.name) AS product_name,
             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_name')), b.brand_name) AS brand_name,
             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_number')), b.brand_number) AS brand_number,
@@ -665,8 +680,15 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
        FROM purchase_order_items i
        JOIN products p ON p.id = i.product_id
        JOIN brands b ON b.id = p.brand_id
+       LEFT JOIN categories cat ON cat.id = p.category_id
+       LEFT JOIN product_types pt ON pt.id = p.product_type_id
        LEFT JOIN colours c ON c.id = i.colour_id
       WHERE i.po_id = $1 ORDER BY i.line_no`, [po.id])).rows;
+
+  const items = rawItems.map((it) => ({
+    ...it,
+    primary_image_url: it.primary_image_key ? publicUrl(it.primary_image_key) : null,
+  }));
 
   const discounts = (await query(`SELECT * FROM purchase_order_discounts WHERE po_id=$1`, [po.id])).rows;
   const taxes = (await query(`SELECT * FROM purchase_order_taxes WHERE po_id=$1`, [po.id])).rows;
@@ -685,6 +707,15 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
     `SELECT rc.id, rc.receipt_number, rc.delivery_date, rc.invoice_number, rc.status, rc.created_at, u.full_name AS received_by_name
        FROM receipts rc JOIN users u ON u.id = rc.received_by WHERE rc.po_id = $1 ORDER BY rc.created_at DESC`, [po.id])).rows;
 
+  let lrTracking = [];
+  try {
+    lrTracking = (await query(
+      `SELECT id, lr_number, transporter_code, transporter_name, invoice_number, origin, destination_store,
+              current_status, store_received_status, current_location, package_count, total_weight_kg,
+              booking_date, dispatch_date, expected_delivery_date, transporter_delivered_at, store_received_at, notes
+         FROM lr_tracking WHERE po_id = $1 ORDER BY created_at DESC`, [po.id])).rows;
+  } catch { lrTracking = []; }
+
   // PO timeline (§17.3): audit events + approval actions + receipts, chronological
   const timeline = (await query(
     `(SELECT occurred_at, 'audit' AS kind, action_type AS title, COALESCE(u.full_name, 'System') AS actor
@@ -702,7 +733,7 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
       WHERE rm.po_id = $1 ORDER BY rm.created_at DESC`, [po.id])).rows;
 
   const [flagged] = withOverdueFlag([header]);
-  res.json({ data: { ...flagged, items, discounts, taxes, charges, approvals, approvalActions, receipts, timeline, internalRemarks } });
+  res.json({ data: { ...flagged, items, discounts, taxes, charges, approvals, approvalActions, receipts, lrTracking, timeline, internalRemarks } });
 }));
 
 // Helper to bundle all PO details + company settings for export
@@ -714,8 +745,11 @@ async function getFullPOBundle(poId) {
               sup.company_name AS supplier_name, sup.code AS supplier_code, sup.gstin AS supplier_gstin,
               sup.address AS supplier_address, sup.contact_person AS supplier_contact_person,
               sup.mobile AS supplier_phone, sup.email AS supplier_email, sup.pan AS supplier_pan,
+              sup.payment_terms AS supplier_payment_terms, sup.status AS supplier_status,
               loc.name AS location_name, loc.code AS location_code, loc.address AS location_address,
-              u.full_name AS created_by_name
+              loc.city AS location_city, loc.state AS location_state,
+              loc.contact_person AS location_contact_person, loc.phone AS location_phone,
+              u.full_name AS created_by_name, u.employee_id AS created_by_employee_id
          FROM purchase_orders po
          JOIN divisions d ON d.id = po.division_id
          JOIN departments dep ON dep.id = po.department_id
@@ -728,8 +762,12 @@ async function getFullPOBundle(poId) {
 
   if (!header) throw notFoundError('Purchase order not found');
 
-  const items = (await query(
-    `SELECT i.*, p.sku,
+  const rawItems = (await query(
+    `SELECT i.*, p.sku, p.product_serial, p.barcode, p.hsn_sac, p.material, p.pattern, p.fit,
+            p.collection, p.manual_size, p.description AS product_description,
+            cat.name AS category_name, pt.name AS product_type_name, b.manufacturer,
+            (SELECT pi.storage_key FROM product_images pi WHERE pi.product_id = p.id
+              ORDER BY pi.is_primary DESC, pi.sort_order, pi.uploaded_at LIMIT 1) AS primary_image_key,
             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot, '$.name')), p.name) AS product_name,
             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_name')), b.brand_name) AS brand_name,
             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(i.brand_snapshot, '$.brand_number')), b.brand_number) AS brand_number,
@@ -741,8 +779,15 @@ async function getFullPOBundle(poId) {
        FROM purchase_order_items i
        JOIN products p ON p.id = i.product_id
        JOIN brands b ON b.id = p.brand_id
+       LEFT JOIN categories cat ON cat.id = p.category_id
+       LEFT JOIN product_types pt ON pt.id = p.product_type_id
        LEFT JOIN colours c ON c.id = i.colour_id
       WHERE i.po_id = $1 ORDER BY i.line_no`, [poId])).rows;
+
+  const items = rawItems.map((it) => ({
+    ...it,
+    primary_image_url: it.primary_image_key ? publicUrl(it.primary_image_key) : null,
+  }));
 
   const taxes = (await query(`SELECT * FROM purchase_order_taxes WHERE po_id=$1`, [poId])).rows;
   const charges = (await query(`SELECT * FROM purchase_order_charges WHERE po_id=$1`, [poId])).rows;

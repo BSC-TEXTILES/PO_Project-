@@ -29,6 +29,7 @@ import fileRoutes from './routes/files.js';
 import importRoutes from './routes/import.js';
 import trackingRoutes from './routes/tracking.js';
 import lrRoutes from './routes/lrTracking.js';
+import logisticsRoutes from './routes/logistics.js';
 import dashboardRoutes from './routes/dashboard.js';
 import { liveChangeMiddleware } from './utils/liveChanges.js';
 
@@ -139,6 +140,9 @@ app.use('/uploads', express.static(uploadsDir, { maxAge: '1d', index: false }));
 app.use('/api', liveChangeMiddleware);
 
 // ─── Protected API routes ──────────────────────────────────────────────────
+// Logistics first: its transporter webhook is public and must not reach the
+// '/api'-mounted routers below, which authenticate every request.
+app.use('/api/logistics', logisticsRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api', uploadRoutes); // /api/uploads, avatars — MUST precede /api/users

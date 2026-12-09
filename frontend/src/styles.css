@@ -712,11 +712,22 @@ table.grid tr:last-child td { border-bottom: none; }
 
 /* ---------- Summary invoice (checkout) ---------- */
 .invoice-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 24px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-.invoice-doc { background: #fff; color: #111827; width: 920px; max-width: 96vw; border-radius: 12px; padding: 24px 32px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); margin-top: auto; margin-bottom: auto; }
-.invoice-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #b98a2f; padding-bottom: 12px; margin-bottom: 14px; }
-.invoice-parties { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 14px; font-size: 13px; }
-.invoice-lines { font-size: 12px; }
-.invoice-totals { margin-top: 14px; margin-left: auto; width: 340px; font-size: 13px; }
+.invoice-doc { background: #fff; color: #111827; width: 1040px; max-width: 96vw; box-sizing: border-box; border-radius: 12px; padding: 24px 32px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); margin-top: auto; margin-bottom: auto; overflow: hidden; }
+.invoice-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 3px solid #b98a2f; padding-bottom: 12px; margin-bottom: 14px; }
+.invoice-parties { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 14px; font-size: 13px; overflow-wrap: anywhere; }
+/* Line-items table: must stay inside the invoice card (was overflowing to the right) */
+.invoice-lines-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; }
+.invoice-doc table.grid.invoice-lines { width: 100%; min-width: 0; table-layout: auto; font-size: 12px; border: none; border-radius: 0; margin: 0; }
+.invoice-doc table.grid.invoice-lines th { padding: 8px 6px; font-size: 10.5px; letter-spacing: 0.02em; white-space: normal; line-height: 1.25; vertical-align: bottom; }
+.invoice-doc table.grid.invoice-lines td { padding: 8px 6px; font-size: 12px; vertical-align: top; }
+.invoice-doc table.grid.invoice-lines td.num { white-space: nowrap; }
+.invoice-doc table.grid.invoice-lines th:first-child, .invoice-doc table.grid.invoice-lines td:first-child { padding-left: 10px; }
+.invoice-doc table.grid.invoice-lines th:last-child, .invoice-doc table.grid.invoice-lines td:last-child { padding-right: 10px; }
+.invoice-doc table.grid.invoice-lines .inv-product { min-width: 120px; }
+.invoice-doc table.grid.invoice-lines .inv-sku { font-size: 10.5px; word-break: break-all; }
+.invoice-doc table.grid.invoice-lines tbody tr:hover { background: transparent; }
+.invoice-doc table.grid.invoice-lines tbody tr:hover td { background: #fff; }
+.invoice-totals { margin-top: 14px; margin-left: auto; width: 340px; max-width: 100%; font-size: 13px; }
 .invoice-totals > div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #e5e7eb; }
 .invoice-totals .invoice-grand { border-bottom: none; border-top: 2px solid #17324d; margin-top: 4px; font-size: 15px; }
 .invoice-sign { display: flex; justify-content: space-between; margin-top: 40px; font-size: 12px; color: #374151; }
@@ -726,7 +737,10 @@ table.grid tr:last-child td { border-bottom: none; }
 @media print {
   body * { visibility: hidden; }
   #poms-invoice-doc, #poms-invoice-doc * { visibility: visible; }
-  #poms-invoice-doc { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; border-radius: 0; }
+  #poms-invoice-doc { position: absolute; left: 0; top: 0; width: 100%; max-width: 100%; padding: 0; box-shadow: none; border-radius: 0; overflow: visible; }
+  #poms-invoice-doc .invoice-lines-wrap { overflow: visible; }
+  #poms-invoice-doc table.grid.invoice-lines th, #poms-invoice-doc table.grid.invoice-lines td { padding: 5px 4px; font-size: 10px; }
+  #poms-invoice-doc .no-print { display: none !important; }
   /* Report print: show only the report area (chart + table + summary) */
   #report-print-area, #report-print-area * { visibility: visible; }
   #report-print-area { position: absolute; left: 0; top: 0; width: 100%; }

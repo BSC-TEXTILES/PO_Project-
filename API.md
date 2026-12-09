@@ -189,3 +189,34 @@ Receiving goods (`POST /api/receipts`) moves the PO to `partially_received` / `r
 - **Description**: Flags the login/tracking bootstrap needs before a session exists. Exposes no private data.
 - **Response `200 OK`**: `{ "demoMode": true, "demoAccounts": [{ "role": "super_admin", "label": "Super Admin", "email": "admin@bsc.local", "password": "Admin@123" }, …] }` — one entry per role (11). Sent with `Cache-Control: no-store`.
 - `demoMode` comes from `isDemoMode()` in `backend/src/utils/demoMode.js`: `DEMO_MODE=true|false` wins; when it is unset, demo mode is on unless `NODE_ENV=production`. When demo mode is off, `demoAccounts` is always `[]`.
+
+## Logistics / LR Tracking — `/api/logistics` (December 2026)
+
+All routes need a signed-in user except the webhook. **Permissions:** `lr.view` (read), `lr.manage` (create, edit, status, sync, documents), `receipt.create` (goods receipt), `lr.settings` (transporters, settings), `lr.export` or `reports.export` (report files), `lr.confirm_delivery` (mark Delivered), `lr.all_locations` (the "ALL" scope).
+
+Location scope: pass `location=BEL|DAV|SHI|ALL`. Users without `lr.all_locations` are limited to their own locations. Asking for any other location is refused, so data from different locations is never mixed.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/meta` | Statuses, groups, the user's locations, `canAll`, and permission flags |
+| GET | `/locations` | Locations the user may select |
+| POST | `/location-selection` | Records (audits) a location selection |
+| GET | `/dashboard?location=` | Card counts, status breakdown, recent events, per-location table |
+| GET | `/tracking?group=&status=&q=&transporter=&supplier=&from=&to=&page=&pageSize=` | List. `group` is one of: pending_dispatch, in_transit, out_for_delivery, delivered, delayed, goods_received, exceptions, … |
+| GET | `/filters` | Filter options (transporters, suppliers) |
+| GET | `/tracking/drafts` | The user's unfinished drafts (used for recovery after a refresh) |
+| POST | `/tracking` | Creates a draft. `clientKey` makes it idempotent. Returns `trackingCode` (e.g. `LRT-DAV-2026-00001`) and `row_version` |
+| GET | `/tracking/:id` | Detail with events, documents, receipts, sync log and PO items |
+| PATCH | `/tracking/:id` | Auto-save `{version, changes}`. Errors: `409 VERSION_CONFLICT`, `409 DUPLICATE_LR`, `400` with `details.field`. A draft becomes active once it has an LR number and a transporter |
+| POST | `/tracking/:id/status` | `{status, location, remarks, eventTime, confirmDelivery}`. `delivered` needs `lr.confirm_delivery`. Receipt statuses can only be set by a goods receipt. Future times are refused |
+| POST | `/tracking/:id/sync` | Fetches the transporter's tracking now (no-op in manual mode) |
+| POST / DELETE | `/tracking/:id/documents[/:docId]` | Multipart `files` + `docType` (pdf/jpg/jpeg/png/webp/heic/doc/docx/xls/xlsx, ≤25 MB). Delete is a soft delete |
+| GET / POST | `/tracking/:id/receiving`, `/tracking/:id/receive` | Pending lines; then a multipart `data` JSON with `lines[{poItemId, receivedQty, damagedQty, rejectedQty}]` plus `photos` / `documents`. Creates a regular receipt (the PO quantities are updated by the receipt logic and never overwritten) |
+| GET | `/po-search?q=&location=`, `/po/:id` | PO lookup that auto-fills the form |
+| GET | `/history?kind=events|audit` | Tracking history and audit trail |
+| GET / POST / PUT | `/transporters[/:code]`, POST `/transporters/:code/test` | Transporter integration settings (manual, rest_api or webhook). Secrets are never returned |
+| GET / PUT | `/settings` | Logistics settings (delay grace days, polling, notifications) |
+| GET | `/reports/:type?format=json|csv|xlsx|pdf` | `type` is one of: daily, weekly, monthly, location, supplier, transporter, delayed, delivered, pending_receipt, po_wise |
+| POST | `/webhooks/:code` | **Public.** Transporter push. Needs header `X-Webhook-Secret`. Events are deduplicated by `external_event_id` |
+
+Live updates: every change broadcasts entity `lr_tracking` on `/ws/notify`.

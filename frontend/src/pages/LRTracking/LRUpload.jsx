@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../api.js';
 import Icon from '../../components/Icon.jsx';
 import { FormSkeleton } from '../../components/Skeletons.jsx';
+import './lrTracking.css';
 
 export default function LRUpload() {
   const navigate = useNavigate();
@@ -121,7 +122,7 @@ export default function LRUpload() {
       };
 
       const res = await api.post('/lr/confirm', payload);
-      navigate(`/lr-tracking/track?highlight=${res.data.trackingId}`);
+      navigate(`/lr-tracking/t/${res.data.trackingId}`);
     } catch (err) {
       setError(err?.response?.data?.error?.message || 'Failed to save LR shipment record.');
     } finally {

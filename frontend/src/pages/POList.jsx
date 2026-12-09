@@ -212,7 +212,7 @@ export default function POList() {
             </button>
           )}
           {hasPermission('po.create') && (
-            <button className="btn accent sm" onClick={() => navigate('/purchase-orders/new')} title="Create new Purchase Order with guided wizard">
+            <button className="btn primary sm" onClick={() => navigate('/purchase-orders/new')} title="Create new Purchase Order with guided wizard">
               <Icon name="plus" size={14} /> Create Purchase Order
             </button>
           )}
@@ -304,15 +304,13 @@ export default function POList() {
           <label className="field">
             <span className="field-label">From</span>
             <input type="date" value={filters.from} onChange={(e) => setFilter({ from: e.target.value })} />
-            <span className="field-hint">{dmy(filters.from)}</span>
           </label>
           <label className="field">
             <span className="field-label">To</span>
             <input type="date" value={filters.to} onChange={(e) => setFilter({ to: e.target.value })} />
-            <span className="field-hint">{dmy(filters.to)}</span>
           </label>
           <div className="polist-filter-actions">
-            <button className="btn ghost sm" onClick={resetFilters} title="Clear all filters"><Icon name="rotateCw" size={13} /> Reset</button>
+            <button type="button" className="btn ghost sm" onClick={resetFilters}><Icon name="rotateCw" size={13} /> Reset Filters</button>
           </div>
         </div>
       </div>

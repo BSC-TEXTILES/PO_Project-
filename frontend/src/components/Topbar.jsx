@@ -279,6 +279,7 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
     }
     setOpenMenu(null);
     if (n.entity_type === 'purchase_order' && n.entity_id) navigate(`/purchase-orders/${n.entity_id}`);
+    if (n.entity_type === 'lr_tracking' && n.entity_id) navigate(`/lr-tracking/t/${n.entity_id}`);
   }
 
   function handleSelectLocation(loc) {

@@ -1,67 +1,26 @@
 // ============================================================================
-// Transporter Factory & Registry
-// Resolves transporter adapters dynamically and executes live tracking queries.
+// Transporter registry. Every transporter uses the configurable REST adapter;
+// the known ones only add their public tracking-portal URL.
 // ============================================================================
 import { VRLAdapter } from './VRLAdapter.js';
 import { BaseTransporterAdapter } from './BaseAdapter.js';
 
-class GenericAdapter extends BaseTransporterAdapter {
-  async trackShipment(lrNumber, existingRecord = {}) {
-    return {
-      lrNumber,
-      transporterCode: this.code,
-      transporterName: this.name,
-      trackingUrl: this.getTrackingUrl(lrNumber),
-      currentStatus: existingRecord.current_status || 'in_transit',
-      currentLocation: existingRecord.current_location || '',
-      expectedDeliveryDate: existingRecord.expected_delivery_date || null,
-      events: [],
-      syncStatus: 'verified_link',
-      syncError: null,
-      source: 'adapter',
-    };
-  }
-}
+const KNOWN = {
+  tci: { name: 'TCI Express', tracking_url_template: 'https://www.tciexpress.in/tracking.aspx?docket={lr_number}' },
+  safexpress: { name: 'Safexpress', tracking_url_template: 'https://www.safexpress.com/track?waybill={lr_number}' },
+  delhivery: { name: 'Delhivery Surface', tracking_url_template: 'https://www.delhivery.com/track/package/{lr_number}' },
+  rivigo: { name: 'Rivigo Prime', tracking_url_template: 'https://www.rivigo.com/track/{lr_number}' },
+};
 
 export function getTransporterAdapter(transporterCode = 'other', config = {}) {
   const code = String(transporterCode || 'other').toLowerCase().trim();
-  switch (code) {
-    case 'vrl':
-      return new VRLAdapter(config);
-    case 'tci':
-      return new GenericAdapter({
-        code: 'tci',
-        name: 'TCI Express',
-        tracking_url_template: 'https://www.tciexpress.in/tracking.aspx?docket={lr_number}',
-        ...config,
-      });
-    case 'safexpress':
-      return new GenericAdapter({
-        code: 'safexpress',
-        name: 'Safexpress',
-        tracking_url_template: 'https://www.safexpress.com/track?waybill={lr_number}',
-        ...config,
-      });
-    case 'delhivery':
-      return new GenericAdapter({
-        code: 'delhivery',
-        name: 'Delhivery Surface',
-        tracking_url_template: 'https://www.delhivery.com/track/package/{lr_number}',
-        ...config,
-      });
-    case 'rivigo':
-      return new GenericAdapter({
-        code: 'rivigo',
-        name: 'Rivigo Prime',
-        tracking_url_template: 'https://www.rivigo.com/track/{lr_number}',
-        ...config,
-      });
-    default:
-      return new GenericAdapter({
-        code: 'other',
-        name: config.name || 'Other Transporter',
-        tracking_url_template: config.tracking_url_template || '',
-        ...config,
-      });
-  }
+  const clean = Object.fromEntries(Object.entries(config || {}).filter(([, v]) => v !== null && v !== undefined && v !== ''));
+  if (code === 'vrl') return new VRLAdapter(clean);
+  if (KNOWN[code]) return new BaseTransporterAdapter({ ...KNOWN[code], ...clean, code });
+  // Custom transporters configured in the UI keep their own code; unknown → 'other'.
+  return new BaseTransporterAdapter({
+    name: 'Other Transporter',
+    ...clean,
+    code: clean.code && clean.code === code ? code : 'other',
+  });
 }

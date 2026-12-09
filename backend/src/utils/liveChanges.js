@@ -22,6 +22,7 @@ const IGNORED = new Set(['auth', 'tracking', 'notifications', 'chat', 'search', 
 const ALIASES = {
   'purchase-orders': 'purchase_orders',
   lr: 'lr_tracking',
+  logistics: 'lr_tracking',
   'product-types': 'product_types',
   colours: 'colors',
   uploads: 'attachments',

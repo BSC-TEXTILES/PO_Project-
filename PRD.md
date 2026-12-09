@@ -113,3 +113,29 @@ BSC Textiles operates large retail outlets and manufacturing fulfillment centers
 - **REQ-IMP-001**: Authorized users can upload supported product files, map columns, review actual parsed rows and validation errors, and explicitly confirm or cancel an import.
 - **REQ-IMP-002**: Mapping changes can be previewed before applying product changes. History and per-row outcomes remain available for review.
 - **REQ-IMP-003**: Concurrent confirmation must not apply the same staged import twice. Live database transaction verification remains required before production sign-off.
+
+## Module 7: LR Tracking & Live Logistics (December 2026)
+
+- **Sidebar:** the "LR Tracking" group has 14 pages: Dashboard, All, Create, Location-wise, In Transit, Pending Dispatch, Out for Delivery, Delivered, Delayed, Goods Received, Transporters, History, Reports and Settings.
+- **Location:**
+  - Users must select BEL, DAV or SHI. "All Locations" is shown only to users with `lr.all_locations`.
+  - The selection is remembered for the session.
+  - The server enforces the scope on every query.
+- **Create and auto-save:** creating a record makes a server-side draft with a tracking ID.
+  - Field edits auto-save (debounced) and status changes save immediately.
+  - The form shows Saving / Saved / Failed and retries with back-off.
+  - Version checks prevent lost updates.
+  - Duplicate LR numbers are refused.
+  - Drafts are recovered after a refresh.
+- **Status workflow:**
+  - 12 main steps plus exceptions (Delayed, Delivery Attempt Failed, Held, Returned to Supplier, Cancelled). Every change stores a timestamped event.
+  - Delivered needs a transporter update or an authorised confirmation (`lr.confirm_delivery`).
+  - Goods Received / Partially Received are set only by a goods receipt.
+- **Transporter integration:** manual, REST API polling or webhook, configured per transporter. Without a configured API, tracking stays in manual mode. The system never creates tracking data.
+- **PO integration:**
+  - One PO can have many LRs.
+  - Receipts update received quantities through the standard receipt logic and record received, damaged and rejected quantities and photos.
+  - PO ordered quantities are never overwritten.
+- **Notifications:** in-app for status changes, delays, sync failures and pending receipts. An optional outbound webhook can relay them to WhatsApp or email.
+- **Reports:** 10 report types, exported as JSON, CSV, Excel or PDF with branding.
+- **Tests:** `npm run test:logistics` (needs a test DB; see TESTING notes in MEMORY.md).

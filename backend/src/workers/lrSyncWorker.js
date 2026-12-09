@@ -1,105 +1,111 @@
 // ============================================================================
-// LR Tracking Background Synchronization Worker
-// Periodically polls active in-transit shipments, updates milestones, and logs sync health.
+// LR Tracking background worker
+//  1. Polls transporter APIs for open shipments whose transporter has a REST
+//     integration configured (per-transporter interval, global on/off switch).
+//     Transporters without an API are never polled — they stay manual.
+//  2. Raises one-time alerts: overdue (expected date passed), expected today,
+//     and delivered-but-goods-receipt-pending. Alerts never change a status.
 // ============================================================================
-import { query, withTransaction, newId } from '../config/db.js';
-import { getTransporterAdapter } from '../utils/transporters/index.js';
+import { query } from '../config/db.js';
+import { syncShipment } from '../utils/logisticsSync.js';
+import { getSettings, notifyLogistics, OVERDUE_SQL, CLOSED, broadcast } from '../utils/logistics.js';
 
 let syncTimer = null;
 let isSyncing = false;
+const OPEN = CLOSED.map((c) => `'${c}'`).join(',');
+
+async function pollTransporters(settings) {
+  if (!settings.pollingEnabled) return 0;
+  const { rows } = await query(`
+    SELECT t.id
+      FROM lr_tracking t
+      JOIN transporter_integrations ti ON ti.code = t.transporter_code
+     WHERE t.record_state = 'active'
+       AND t.current_status NOT IN (${OPEN})
+       AND ti.is_active = TRUE AND ti.integration_type = 'rest_api'
+       AND ti.api_endpoint IS NOT NULL AND ti.api_endpoint <> ''
+       AND (t.lr_number IS NOT NULL OR t.tracking_number IS NOT NULL)
+       AND (t.last_sync_at IS NULL OR t.last_sync_at < UTC_TIMESTAMP(6) - INTERVAL GREATEST(ti.poll_interval_minutes, $1) MINUTE)
+     ORDER BY t.last_sync_at IS NOT NULL, t.last_sync_at ASC
+     LIMIT 25`, [Math.max(5, Number(settings.pollIntervalMinutes) || 30)]);
+  for (const { id } of rows) {
+    await syncShipment(id, { syncType: 'scheduled' });
+  }
+  return rows.length;
+}
+
+async function alreadyNotified(eventType, trackingId) {
+  const { rows } = await query(
+    `SELECT 1 FROM notifications WHERE event_type = $1 AND entity_id = $2 LIMIT 1`, [eventType, trackingId]);
+  return rows.length > 0;
+}
+
+async function raiseAlerts(settings) {
+  let raised = 0;
+  // Overdue → "Delayed" alert once per shipment.
+  const { rows: overdue } = await query(
+    `SELECT * FROM lr_tracking t WHERE t.record_state = 'active' AND t.delay_notified_at IS NULL
+        AND ${OVERDUE_SQL('t', settings.delayGraceDays)} LIMIT 50`);
+  for (const t of overdue) {
+    await notifyLogistics({ query }, t, 'delayed', {
+      title: `Delayed — ${t.lr_number || t.tracking_code}`,
+      body: `Expected on ${t.expected_delivery_date}; still ${String(t.current_status).replace(/_/g, ' ')}${t.po_number ? ` · PO ${t.po_number}` : ''}`,
+    });
+    await query('UPDATE lr_tracking SET delay_notified_at = UTC_TIMESTAMP(6) WHERE id = $1', [t.id]);
+    raised++;
+  }
+  // Expected delivery today.
+  const { rows: today } = await query(
+    `SELECT * FROM lr_tracking t WHERE t.record_state = 'active' AND t.expected_delivery_date = CURRENT_DATE
+        AND t.current_status NOT IN (${OPEN}) LIMIT 50`);
+  for (const t of today) {
+    if (await alreadyNotified('logistics_expected_delivery', t.id)) continue;
+    await notifyLogistics({ query }, t, 'expected_delivery', {
+      title: `Expected today — ${t.lr_number || t.tracking_code}`,
+      body: `${t.transporter_name || 'Shipment'} to ${t.destination_store}${t.po_number ? ` · PO ${t.po_number}` : ''}`,
+    });
+    raised++;
+  }
+  // Delivered for more than 24 h without a goods receipt.
+  const { rows: pending } = await query(
+    `SELECT * FROM lr_tracking t WHERE t.record_state = 'active' AND t.current_status = 'delivered'
+        AND t.status_changed_at < UTC_TIMESTAMP(6) - INTERVAL 24 HOUR LIMIT 50`);
+  for (const t of pending) {
+    if (await alreadyNotified('logistics_receipt_pending', t.id)) continue;
+    await notifyLogistics({ query }, t, 'receipt_pending', {
+      title: `Goods receipt pending — ${t.lr_number || t.tracking_code}`,
+      body: `Delivered but not yet received at ${t.destination_store}${t.po_number ? ` · PO ${t.po_number}` : ''}`,
+    });
+    raised++;
+  }
+  return raised;
+}
 
 export async function syncActiveShipments() {
   if (isSyncing) return;
   isSyncing = true;
-
   try {
-    // Find active shipments needing update
-    const { rows: active } = await query(`
-      SELECT t.id, t.lr_number, t.transporter_code, t.current_status, t.current_location,
-             t.expected_delivery_date, ti.tracking_url_template, ti.api_endpoint, ti.api_key
-      FROM lr_tracking t
-      LEFT JOIN transporter_integrations ti ON ti.code = t.transporter_code
-      WHERE t.current_status IN ('booked', 'dispatched', 'in_transit', 'at_hub', 'out_for_delivery')
-        AND (t.last_sync_at IS NULL OR t.last_sync_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE))
-      LIMIT 10
-    `);
-
-    if (active.length === 0) {
-      isSyncing = false;
-      return;
-    }
-
-    console.log(`[LRSyncWorker] Syncing ${active.length} active shipments...`);
-
-    for (const ship of active) {
-      const adapter = getTransporterAdapter(ship.transporter_code, {
-        tracking_url_template: ship.tracking_url_template,
-        api_endpoint: ship.api_endpoint,
-        api_key: ship.api_key,
-      });
-
-      const startTime = Date.now();
-      let res;
-      let status = 'success';
-      let errMessage = null;
-
-      try {
-        res = await adapter.trackShipment(ship.lr_number, ship);
-      } catch (err) {
-        status = 'failed';
-        errMessage = err.message;
-      }
-
-      const durationMs = Date.now() - startTime;
-
-      try {
-        await withTransaction(async (tx) => {
-          if (res) {
-            await tx.query(`
-              UPDATE lr_tracking
-              SET current_status = ?,
-                  current_location = COALESCE(?, current_location),
-                  last_sync_at = NOW(),
-                  sync_status = ?,
-                  sync_error = ?
-              WHERE id = ?
-            `, [res.currentStatus || ship.current_status, res.currentLocation || ship.current_location, status, errMessage, ship.id]);
-
-            if (Array.isArray(res.events)) {
-              for (const ev of res.events) {
-                await tx.query(`
-                  INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, location, remarks, source)
-                  VALUES (?, ?, ?, ?, ?, ?, 'transporter_api')
-                `, [newId(), ship.id, ev.eventTime || new Date(), ev.status, ev.location || '', ev.remarks || '']);
-              }
-            }
-          }
-
-          await tx.query(`
-            INSERT INTO shipment_sync_logs (id, lr_tracking_id, transporter_code, sync_type, status, response_payload, error_message, duration_ms)
-            VALUES (?, ?, ?, 'scheduled', ?, ?, ?, ?)
-          `, [newId(), ship.id, ship.transporter_code, status, JSON.stringify(res || {}), errMessage, durationMs]);
-        });
-      } catch (dbErr) {
-        console.error(`[LRSyncWorker] DB update error for ${ship.lr_number}:`, dbErr.message);
-      }
-    }
+    const settings = await getSettings();
+    const polled = await pollTransporters(settings);
+    const alerts = await raiseAlerts(settings);
+    if (polled) console.log(`[LRSyncWorker] polled ${polled} shipment(s) via transporter APIs`);
+    if (alerts) broadcast();
   } catch (err) {
-    console.error('[LRSyncWorker] Sync error:', err.message);
+    console.error('[LRSyncWorker] error:', err.message);
   } finally {
     isSyncing = false;
   }
 }
 
-export function startLrSyncWorker(intervalMinutes = 20) {
+export function startLrSyncWorker(intervalMinutes = 5) {
   if (syncTimer) return;
-  const intervalMs = Math.max(5, intervalMinutes) * 60 * 1000;
-  // Delay first run by 1 minute after boot
+  const intervalMs = Math.max(1, intervalMinutes) * 60 * 1000;
   setTimeout(() => {
     syncActiveShipments();
     syncTimer = setInterval(syncActiveShipments, intervalMs);
-  }, 60 * 1000);
-  console.log(`✓ LR Tracking synchronization worker scheduled (every ${intervalMinutes}m)`);
+    syncTimer.unref?.();
+  }, 60 * 1000).unref?.();
+  console.log(`✓ LR Tracking worker scheduled (checks every ${intervalMinutes}m; per-transporter polling intervals apply)`);
 }
 
 export function stopLrSyncWorker() {

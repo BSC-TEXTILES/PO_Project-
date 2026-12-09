@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
 import api, { API_BASE, errMessage, uploadFile, formatBytes, fileKind } from '../api.js';
 import { useAuth } from '../auth.jsx';
@@ -165,6 +165,7 @@ export default function PODetails() {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
   const [modal, setModal] = useState(null); // 'cancel' | 'confirm'
+  const [expandedItemId, setExpandedItemId] = useState(null);
 
   const load = useCallback(() => {
     api.get(`/purchase-orders/${id}`).then((r) => setPo(r.data.data || null)).catch((e) => setError(errMessage(e)));
@@ -248,6 +249,12 @@ export default function PODetails() {
   const openInstance = po.approvals?.find((a) => !a.resolved_at);
   const canCancel = ['draft', 'submitted', 'under_review', 'approved', 'issued'].includes(po.status) && hasPermission('po.cancel');
   const awaitingGoods = ['issued', 'partially_received'].includes(po.status);
+  const totalOrderedQty = (po.items || []).reduce((acc, it) => acc + (Number(it.total_quantity) || 0), 0);
+  const totalReceivedQty = (po.items || []).reduce((acc, it) => acc + (Number(it.accepted_qty) || 0), 0);
+  const totalPendingQty = Math.max(0, totalOrderedQty - totalReceivedQty);
+  const totalLineDiscounts = (po.items || []).reduce((acc, it) => acc + (Number(it.discount_amount) || 0), 0);
+  const taxableBase = Math.max(0, (Number(po.subtotal) || 0) - (Number(po.order_discount_amount) || 0));
+  const primaryLr = po.lrTracking?.[0] || null;
 
   return (
     <div className="page">
@@ -257,26 +264,44 @@ export default function PODetails() {
         </button>
         <Link to="/dashboard">Dashboard</Link> <span>/</span> <Link to="/purchase-orders">Purchase Orders</Link> <span>/</span> <strong>{po.po_number}</strong>
       </nav>
-      <div className="row" style={{ alignItems: 'baseline' }}>
-        <h1 className="page-title mono">{po.po_number}</h1>
-        <span className="muted">v{po.version}</span>
-        <StatusChip status={po.status} />
-        {po.is_overdue && <span className="chip st-overdue">Overdue</span>}
-        {po.status === 'draft' && po.rejected_at && <span className="chip st-rejected">Rejected</span>}
-        <div className="right row" style={{ gap: 8 }}>
-          <ShareMenu po={po} label="Share & Export" />
-          <button className="btn sm" disabled={busy} onClick={() => downloadExport('pdf')} title="Download branded Purchase Order PDF">
-            <Icon name="download" size={14} /> PDF
-          </button>
-          <button className="btn sm" disabled={busy} onClick={() => downloadExport('csv')} title="Download complete Purchase Order CSV">
-            <Icon name="reports" size={14} /> CSV
-          </button>
-          <button className="btn sm" onClick={() => window.print()} title="Print Purchase Order">
-            <Icon name="file" size={14} /> Print
-          </button>
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="row" style={{ alignItems: 'center', gap: 14 }}>
+          <img
+            src="/bsc-logo.png"
+            alt="BSC Textiles"
+            style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff', padding: 4 }}
+            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+          />
+          <div className="grow">
+            <div className="row" style={{ alignItems: 'center', gap: 10 }}>
+              <h1 className="page-title mono" style={{ margin: 0 }}>{po.po_number}</h1>
+              <span className="chip">v{po.version}</span>
+              <StatusChip status={po.status} />
+              {po.is_overdue && <span className="chip st-overdue">Overdue</span>}
+              {po.status === 'draft' && po.rejected_at && <span className="chip st-rejected">Rejected</span>}
+            </div>
+            <p className="page-sub" style={{ marginTop: 4, marginBottom: 0 }}>
+              Created {new Date(po.created_at).toLocaleString('en-IN')} by <strong>{po.created_by_name}</strong>
+              {po.created_by_employee_id ? <span className="mono muted"> ({po.created_by_employee_id})</span> : null}
+              {' · '}{po.location_name || po.division_name}
+              {' · '}{po.division_name} / {po.department_name} / {po.section_name}
+              {' · '}Supplier: <strong>{po.supplier_name}</strong>
+            </p>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <ShareMenu po={po} label="Share & Export" />
+            <button className="btn sm" disabled={busy} onClick={() => downloadExport('pdf')} title="Download branded Purchase Order PDF">
+              <Icon name="download" size={14} /> PDF
+            </button>
+            <button className="btn sm" disabled={busy} onClick={() => downloadExport('csv')} title="Download complete Purchase Order CSV">
+              <Icon name="reports" size={14} /> CSV
+            </button>
+            <button className="btn sm" onClick={() => window.print()} title="Print Purchase Order">
+              <Icon name="file" size={14} /> Print
+            </button>
+          </div>
         </div>
       </div>
-      <p className="page-sub">Created by {po.created_by_name} on {new Date(po.created_at).toLocaleDateString('en-IN')} — {po.division_name} · {po.section_name}</p>
 
       {notice && <div className="alert ok">{notice}</div>}
       {error && <div className="alert error">{error}</div>}
@@ -306,24 +331,76 @@ export default function PODetails() {
         {canCancel && <button className="btn danger" disabled={busy} onClick={() => { setReason(''); setModal('cancel'); }}>Cancel PO</button>}
       </div>
 
-      <div className="row">
+      <div className="row" style={{ alignItems: 'stretch' }}>
         <div className="panel grow" style={{ minWidth: 320 }}>
-          <h3>Order</h3>
+          <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+            <h3 style={{ margin: 0 }}>Supplier Details</h3>
+            <div className="right row" style={{ gap: 6 }}>
+              {po.supplier_status && <StatusChip status={po.supplier_status} />}
+              <Link className="btn sm ghost" to="/dealers">Supplier Profile →</Link>
+            </div>
+          </div>
           <table className="grid">
             <tbody>
-              <tr><td className="muted">Supplier</td><td>{po.supplier_name} <span className="mono muted">({po.supplier_code})</span></td></tr>
+              <tr><td className="muted">Company name</td><td><strong>{po.supplier_name}</strong></td></tr>
+              <tr><td className="muted">Supplier ID / Code</td><td className="mono">{po.supplier_code || '—'}</td></tr>
+              <tr><td className="muted">Contact person</td><td>{po.supplier_contact_person || '—'}</td></tr>
+              <tr><td className="muted">Mobile / Email</td><td>{[po.supplier_phone, po.supplier_email].filter(Boolean).join(' · ') || '—'}</td></tr>
               <tr><td className="muted">GSTIN</td><td className="mono">{po.supplier_gstin || '—'}</td></tr>
-              <tr><td className="muted">Supplier contact</td><td>{[po.supplier_contact_person, po.supplier_phone, po.supplier_email].filter(Boolean).join(' · ') || '—'}</td></tr>
-              <tr><td className="muted">Division / Department</td><td>{po.division_name} / {po.department_name}</td></tr>
-              <tr><td className="muted">Section</td><td>{po.section_name}</td></tr>
-              <tr><td className="muted">PO date</td><td>{po.po_date ? new Date(po.po_date).toLocaleDateString("en-IN", { day: '2-digit', month: 'short', year: 'numeric' }) : "—"}</td></tr>
-              <tr><td className="muted">Expected delivery</td><td>{po.expected_delivery_date ? new Date(po.expected_delivery_date).toLocaleDateString("en-IN", { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td></tr>
-              <tr><td className="muted">Delivery location</td><td>{po.location_name || '—'}{po.location_address ? <div className="muted">{po.location_address}</div> : null}</td></tr>
-              <tr><td className="muted">Payment terms</td><td>{PAYMENT_TERMS[po.payment_terms] || po.payment_terms || '—'}</td></tr>
-              <tr><td className="muted">Delivery terms</td><td>{po.delivery_terms || '—'}</td></tr>
+              <tr><td className="muted">PAN</td><td className="mono">{po.supplier_pan || '—'}</td></tr>
+              <tr><td className="muted">Address</td><td>{po.supplier_address || '—'}</td></tr>
+              <tr><td className="muted">Payment terms</td><td>{PAYMENT_TERMS[po.supplier_payment_terms || po.payment_terms] || po.supplier_payment_terms || po.payment_terms || '—'}</td></tr>
+              {po.supplier_notes && <tr><td className="muted">Notes</td><td>{po.supplier_notes}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="panel grow" style={{ minWidth: 320 }}>
+          <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+            <h3 style={{ margin: 0 }}>Order, Delivery & Shipment</h3>
+            <div className="right row" style={{ gap: 6 }}>
+              {(primaryLr?.lr_number || po.lr_number) && (
+                <Link className="btn sm ghost" to={`/lr-tracking/track?q=${encodeURIComponent(primaryLr?.lr_number || po.lr_number)}`}>LR Tracking →</Link>
+              )}
+              <Link className="btn sm ghost" to={`/receipts?poId=${po.id}`}>Receipts →</Link>
+            </div>
+          </div>
+          <table className="grid">
+            <tbody>
+              <tr><td className="muted">Division / Dept / Section</td><td>{po.division_name} / {po.department_name} / {po.section_name}</td></tr>
+              <tr><td className="muted">PO date</td><td>{fmtDate(po.po_date)}</td></tr>
+              <tr><td className="muted">Expected delivery</td><td>{fmtDate(po.expected_delivery_date)}</td></tr>
+              <tr>
+                <td className="muted">Delivery location</td>
+                <td>
+                  <strong>{po.location_name || '—'}</strong>
+                  {po.location_code ? <span className="mono muted"> ({po.location_code})</span> : null}
+                  {po.location_address ? <div className="muted">{po.location_address}{po.location_city ? `, ${po.location_city}` : ''}{po.location_state ? `, ${po.location_state}` : ''}</div> : null}
+                  {(po.location_contact_person || po.location_phone) ? <div className="muted">Store contact: {[po.location_contact_person, po.location_phone].filter(Boolean).join(' · ')}</div> : null}
+                </td>
+              </tr>
+              <tr><td className="muted">Payment / Delivery terms</td><td>{PAYMENT_TERMS[po.payment_terms] || po.payment_terms || '—'} · {po.delivery_terms || 'Standard'}</td></tr>
               <tr><td className="muted">Tax scheme</td><td>{po.tax_scheme || '—'}</td></tr>
-              <tr><td className="muted">Supplier confirmation</td><td>{po.supplier_confirmed_at ? `${new Date(po.supplier_confirmed_at).toLocaleString('en-IN')}${po.supplier_reference ? ` · ref ${po.supplier_reference}` : ''}` : '—'}</td></tr>
-              <tr><td className="muted">Shipment</td><td>{po.lr_number ? `LR ${po.lr_number}${po.transporter_name ? ` · ${po.transporter_name}` : ''}${po.dispatch_date ? ` · dispatched ${fmtDate(po.dispatch_date)}` : ''}${po.shipment_status ? ` · ${String(po.shipment_status).replace(/_/g, ' ')}` : ''}` : 'No LR recorded yet'}</td></tr>
+              <tr><td className="muted">Supplier confirmation</td><td>{po.supplier_confirmed_at ? `${new Date(po.supplier_confirmed_at).toLocaleString('en-IN')}${po.supplier_reference ? ` · ref ${po.supplier_reference}` : ''}` : 'Pending'}</td></tr>
+              <tr>
+                <td className="muted">LR & Shipment</td>
+                <td>
+                  {primaryLr ? (
+                    <div>
+                      <span className="mono"><strong>{primaryLr.lr_number}</strong></span> · {primaryLr.transporter_name}
+                      {primaryLr.invoice_number ? ` · Inv ${primaryLr.invoice_number}` : ''}
+                      <div className="muted">
+                        Status: <strong>{String(primaryLr.current_status || '').replace(/_/g, ' ')}</strong>
+                        {primaryLr.dispatch_date ? ` · Dispatched ${fmtDate(primaryLr.dispatch_date)}` : ''}
+                        {primaryLr.current_location ? ` · At ${primaryLr.current_location}` : ''}
+                      </div>
+                    </div>
+                  ) : po.lr_number ? (
+                    `LR ${po.lr_number}${po.transporter_name ? ` · ${po.transporter_name}` : ''}${po.dispatch_date ? ` · dispatched ${fmtDate(po.dispatch_date)}` : ''}${po.shipment_status ? ` · ${String(po.shipment_status).replace(/_/g, ' ')}` : ''}`
+                  ) : 'No LR recorded yet'}
+                </td>
+              </tr>
+              <tr><td className="muted">Goods receipt summary</td><td><strong>{totalReceivedQty}</strong> received / <strong>{totalPendingQty}</strong> pending of <strong>{totalOrderedQty}</strong> ordered units</td></tr>
               <tr><td className="muted">Remarks</td><td>{po.remarks || '—'}</td></tr>
               {po.qr_code && (
                 <tr>
@@ -344,18 +421,26 @@ export default function PODetails() {
           </table>
         </div>
 
-        <div className="panel grow" style={{ minWidth: 320 }}>
+        <div className="panel grow" style={{ minWidth: 300 }}>
           <h3>Commercials (server-computed, RB-017)</h3>
           <table className="grid">
             <tbody>
-              <tr><td className="muted">Subtotal</td><td className="num"><Money value={po.subtotal} /></td></tr>
+              <tr><td className="muted">Line items / Total units</td><td className="num">{(po.items || []).length} items · {totalOrderedQty} units</td></tr>
+              <tr><td className="muted">Product subtotal</td><td className="num"><Money value={po.subtotal} /></td></tr>
+              {totalLineDiscounts > 0 && (
+                <tr><td className="muted">Product-wise discounts</td><td className="num">− <Money value={totalLineDiscounts} /></td></tr>
+              )}
               <tr><td className="muted">Order discount</td><td className="num">− <Money value={po.order_discount_amount} /></td></tr>
+              <tr><td className="muted">Taxable amount</td><td className="num"><Money value={taxableBase} /></td></tr>
               {po.taxes?.map((t) => (
                 <tr key={t.id}><td className="muted">{t.tax_name} @ {t.rate}%</td><td className="num"><Money value={t.tax_amount} /></td></tr>
               ))}
               {po.charges?.map((c) => (
                 <tr key={c.id}><td className="muted">Charge — {c.charge_type}{c.description ? ` (${c.description})` : ''}</td><td className="num"><Money value={c.amount} /></td></tr>
               ))}
+              {Number(po.tax_amount) > 0 && (
+                <tr><td className="muted">Total tax</td><td className="num"><Money value={po.tax_amount} /></td></tr>
+              )}
               <tr><td><strong>Grand total</strong></td><td className="num"><strong><Money value={po.grand_total} /></strong></td></tr>
             </tbody>
           </table>
@@ -363,29 +448,119 @@ export default function PODetails() {
       </div>
 
       <div className="panel">
-        <h3>Lines & size matrix</h3>
-        <table className="grid">
-          <thead><tr><th>#</th><th>Product</th><th>Brand</th><th>Colour</th><th>Quantities</th><th className="num">Qty</th><th className="num">Price</th><th className="num">Margin</th><th className="num">Net</th><th className="num">Disc.</th><th className="num">Final</th><th className="num">Line total</th><th className="num">Accepted</th></tr></thead>
-          <tbody>
-            {po.items?.map((it) => (
-              <tr key={it.id}>
-                <td>{it.line_no}</td>
-                <td>{it.product_name}<div className="mono muted">{it.sku}</div></td>
-                <td>{it.brand_name}</td>
-                <td>{it.colour_name || '—'}</td>
-                <td className="mono" style={{ maxWidth: 260 }}>{qtyDisplay(it.quantities)}</td>
-                <td className="num">{it.total_quantity}</td>
-                <td className="num"><Money value={it.purchase_price} /></td>
-                <td className="num">{it.margin_percent}%</td>
-                <td className="num"><Money value={it.net_value_per_unit} /></td>
-                <td className="num">{it.discount_amount ? <Money value={it.discount_amount} /> : '—'}</td>
-                <td className="num"><Money value={it.final_value_per_unit} /></td>
-                <td className="num"><strong><Money value={it.line_total} /></strong></td>
-                <td className="num">{it.accepted_qty} / {it.total_quantity}</td>
+        <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+          <h3 style={{ margin: 0 }}>Products & Size Matrix ({(po.items || []).length})</h3>
+          <span className="muted right" style={{ fontSize: 12 }}>
+            Ordered: <strong>{totalOrderedQty}</strong> · Received: <strong>{totalReceivedQty}</strong> · Pending: <strong>{totalPendingQty}</strong>
+          </span>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Image</th>
+                <th>Product & Codes</th>
+                <th>Brand & Category</th>
+                <th>Colour</th>
+                <th>Sizes</th>
+                <th className="num">Ordered</th>
+                <th className="num">Received</th>
+                <th className="num">Pending</th>
+                <th className="num">Unit Price</th>
+                <th className="num">Disc.</th>
+                <th className="num">Line Total</th>
+                <th>Specs</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {po.items?.map((it) => {
+                const isOpen = expandedItemId === it.id;
+                const pending = Math.max(0, (Number(it.total_quantity) || 0) - (Number(it.accepted_qty) || 0));
+                return (
+                  <Fragment key={it.id}>
+                    <tr>
+                      <td>{it.line_no}</td>
+                      <td>
+                        {it.primary_image_url ? (
+                          <img
+                            src={it.primary_image_url}
+                            alt={it.product_name}
+                            style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, border: '1px solid #e2e8f0', background: '#fff' }}
+                          />
+                        ) : (
+                          <div style={{ width: 44, height: 44, borderRadius: 6, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 11 }}>
+                            No img
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <Link to={`/products/${it.product_id}`} style={{ fontWeight: 600 }}>{it.product_name}</Link>
+                        <div className="mono muted" style={{ fontSize: 11 }}>
+                          SKU: {it.sku}
+                          {it.product_serial ? ` · Code: ${it.product_serial}` : ''}
+                          {it.barcode ? ` · Barcode: ${it.barcode}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <div>{it.brand_name}</div>
+                        <div className="muted" style={{ fontSize: 11 }}>{[it.category_name, it.product_type_name].filter(Boolean).join(' · ') || '—'}</div>
+                      </td>
+                      <td>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {it.colour_hex && <span style={{ width: 10, height: 10, borderRadius: '50%', background: it.colour_hex, border: '1px solid #cbd5e1', display: 'inline-block' }} />}
+                          {it.colour_name || '—'}
+                        </span>
+                      </td>
+                      <td className="mono" style={{ maxWidth: 220, fontSize: 12 }}>{qtyDisplay(it.quantities)}</td>
+                      <td className="num"><strong>{it.total_quantity}</strong></td>
+                      <td className="num">{it.accepted_qty || 0}</td>
+                      <td className="num">{pending}</td>
+                      <td className="num">
+                        <Money value={it.final_value_per_unit || it.purchase_price} />
+                        {Number(it.margin_percent) > 0 && <div className="muted" style={{ fontSize: 11 }}>Base <Money value={it.purchase_price} /> (+{it.margin_percent}%)</div>}
+                      </td>
+                      <td className="num">{Number(it.discount_amount) > 0 ? <Money value={it.discount_amount} /> : '—'}</td>
+                      <td className="num"><strong><Money value={it.line_total} /></strong></td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn sm ghost"
+                          onClick={() => setExpandedItemId(isOpen ? null : it.id)}
+                        >
+                          {isOpen ? 'Hide ▴' : 'Details ▾'}
+                        </button>
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr>
+                        <td colSpan={13} style={{ background: '#f8fafc', padding: '12px 16px' }}>
+                          <div className="row" style={{ gap: 20, flexWrap: 'wrap', fontSize: 13 }}>
+                            <div><span className="muted">HSN / SAC:</span> <span className="mono">{it.hsn_sac || '—'}</span></div>
+                            <div><span className="muted">Tax Category:</span> {it.tax_category || '—'}</div>
+                            <div><span className="muted">Manufacturer:</span> {it.manufacturer || '—'}</div>
+                            <div><span className="muted">Collection:</span> {it.collection || '—'}</div>
+                            <div><span className="muted">Season / Gender:</span> {[it.season, it.gender].filter(Boolean).join(' / ') || '—'}</div>
+                            <div><span className="muted">Fabric / Material:</span> {it.material || '—'}</div>
+                            <div><span className="muted">Pattern / Fit:</span> {[it.pattern, it.fit].filter(Boolean).join(' · ') || '—'}</div>
+                            <div><span className="muted">Neck / Sleeve:</span> {[it.neck_type, it.sleeve_type].filter(Boolean).join(' · ') || '—'}</div>
+                            {it.manual_size && <div><span className="muted">Manual Size:</span> {it.manual_size}</div>}
+                            <div><span className="muted">Net / Unit:</span> <Money value={it.net_value_per_unit} /></div>
+                          </div>
+                          {(it.description || it.product_description) && (
+                            <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+                              <strong>Description:</strong> {it.description || it.product_description}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div className="row">

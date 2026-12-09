@@ -8,6 +8,7 @@ import { buildPDF } from './pdfWriter.js';
 import { round2 } from './pricing.js';
 import { generatePOQRPNG } from './qrCode.js';
 import { fetchBrandImage } from './brandImage.js';
+import { uploadsDir } from './storage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,6 +41,55 @@ function fmtDate(d) {
   const yr = dt.getFullYear();
   // Prefix with \t and wrap in quotes to force Excel to treat as text, not a number
   return `\t"${day} ${mon} ${yr}"`;
+}
+
+function fmtDatePdf(d) {
+  if (!d) return 'N/A';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return 'N/A';
+  const day = String(dt.getDate()).padStart(2, '0');
+  const mon = dt.toLocaleString('en-IN', { month: 'short' });
+  const yr = dt.getFullYear();
+  return `${day} ${mon} ${yr}`;
+}
+
+function isSupportedPdfImage(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) return false;
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  return isPng || isJpg;
+}
+
+async function resolveItemImageBuffer(item) {
+  try {
+    if (item.primary_image_key) {
+      const localPath = path.join(uploadsDir, item.primary_image_key);
+      if (fs.existsSync(localPath)) {
+        const buf = fs.readFileSync(localPath);
+        if (isSupportedPdfImage(buf)) return buf;
+      }
+    }
+    if (item.primary_image_url && /^https?:\/\//i.test(item.primary_image_url)) {
+      const res = await fetch(item.primary_image_url, { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (isSupportedPdfImage(buf)) return buf;
+      }
+    }
+    if (item.brand_name || item.brand_number) {
+      const brandUrl = await fetchBrandImage(item.brand_name || item.brand_number);
+      if (brandUrl && /^https?:\/\//i.test(brandUrl)) {
+        const res = await fetch(brandUrl, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (isSupportedPdfImage(buf)) return buf;
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback: omit image if unavailable or unsupported format
+  }
+  return null;
 }
 
 function trunc(str, maxLen) {
@@ -179,10 +229,8 @@ export async function generatePOPdf({ header, items = [], taxes = [], charges = 
 
   const qrCodeBuffer = await generatePOQRPNG(header.po_number, origin);
 
-  // Fetch images for all items upfront
-  const itemImages = await Promise.all(
-    items.map((it) => (it.brand_number ? fetchBrandImage(it.brand_number) : Promise.resolve(null)))
-  );
+  // Fetch images for all items upfront (prefer product_images, fallback to brand)
+  const itemImages = await Promise.all(items.map((it) => resolveItemImageBuffer(it)));
 
   const NAVY = '#0f2438';
   const GOLD = '#b98a2f';
@@ -272,8 +320,8 @@ export async function generatePOPdf({ header, items = [], taxes = [], charges = 
   const metaColW = CW / 4;
   const metaLabels = ['PO DATE', 'EXPECTED DELIVERY', 'PAYMENT TERMS', 'DELIVERY TERMS'];
   const metaValues = [
-    fmtDate(header.po_date),
-    fmtDate(header.expected_delivery_date),
+    fmtDatePdf(header.po_date),
+    fmtDatePdf(header.expected_delivery_date),
     header.payment_terms || 'Net 30 Days',
     header.delivery_terms || 'FOB Destination',
   ];
@@ -294,10 +342,10 @@ export async function generatePOPdf({ header, items = [], taxes = [], charges = 
   rect(ML, y, cardW, 16, NAVY);
   text('SELLER / VENDOR DETAILS', ML + 6, y + 11, { size: 7.5, bold: true, color: WHITE });
   text(trunc(header.supplier_name, 32), ML + 6, y + 27, { size: 9, bold: true, color: TEXT });
-  text(`Code: ${header.supplier_code || 'N/A'}`, ML + 6, y + 38, { size: 7, color: MUTED });
+  text(`Code: ${header.supplier_code || 'N/A'}  |  PAN: ${header.supplier_pan || 'N/A'}`, ML + 6, y + 38, { size: 7, color: MUTED });
   text(`GSTIN: ${header.supplier_gstin || 'Unregistered'}`, ML + 6, y + 48, { size: 7.5, bold: true, color: NAVY });
   text(trunc(header.supplier_address || 'N/A', 42), ML + 6, y + 58, { size: 7, color: MUTED });
-  text(trunc(header.supplier_contact_person || '', 28) + (header.supplier_phone ? ` | ${header.supplier_phone}` : ''), ML + 6, y + 68, { size: 7, color: MUTED });
+  text(trunc(header.supplier_contact_person || '', 26) + (header.supplier_phone ? ` | ${header.supplier_phone}` : ''), ML + 6, y + 68, { size: 7, color: MUTED });
 
   // Ship-to card
   const shipX = ML + cardW + cardGap;
@@ -309,7 +357,8 @@ export async function generatePOPdf({ header, items = [], taxes = [], charges = 
   text(`Division: ${header.division_name || ''} (${header.division_code || ''})`, shipX + 6, y + 38, { size: 7, color: MUTED });
   text(`Section: ${header.section_name || ''}  |  Dept: ${header.department_name || ''}`, shipX + 6, y + 48, { size: 7, color: MUTED });
   text(trunc(header.location_address || header.delivery_terms || 'Company Warehouse', 42), shipX + 6, y + 58, { size: 7, color: MUTED });
-  text(`Prepared By: ${header.created_by_name || 'Purchase Manager'}`, shipX + 6, y + 68, { size: 7, color: MUTED });
+  const creatorLabel = `${header.created_by_name || 'Purchase Manager'}${header.created_by_employee_id ? ` (${header.created_by_employee_id})` : ''}`;
+  text(`Prepared By: ${trunc(creatorLabel, 36)}`, shipX + 6, y + 68, { size: 7, color: MUTED });
 
   y += cardH + 10;
 
@@ -342,52 +391,58 @@ export async function generatePOPdf({ header, items = [], taxes = [], charges = 
 
   let totalUnits = 0;
   items.forEach((item, idx) => {
-    const rowH = 26; // Increased for image height
-    checkPage(rowH + 4);
+    const rowH = 34;
+    if (checkPage(rowH + 4)) drawTableHeader();
 
     totalUnits += Number(item.total_quantity) || 0;
     if (idx % 2 === 0) rect(ML, y, CW, rowH, '#f8fafc');
 
     let cx = ML + 4;
     // #
-    text(String(item.line_no || idx + 1), cx, y + (rowH/2) + 2, { size: 7, color: MUTED });
+    text(String(item.line_no || idx + 1), cx, y + 15, { size: 7, color: MUTED });
     cx += cols[0].w;
 
     // Image
     const imgBuf = itemImages[idx];
     if (imgBuf) {
-      prims.push({ type: 'image', name: `Img${item.id || idx}`, buffer: imgBuf, x: cx, y: y + 3, w: 20, h: 20 });
+      prims.push({ type: 'image', name: `Img${item.id || idx}`, buffer: imgBuf, x: cx, y: y + 5, w: 22, h: 22 });
     }
     cx += cols[1].w;
 
     // SKU & Description
-    const skuDesc = `${item.sku || ''} — ${(item.product_name || '').slice(0, 24)}`;
-    text(skuDesc, cx, y + (rowH/2) + 2, { size: 7.5, bold: true, color: TEXT });
+    const skuDesc = `${item.sku || ''} — ${(item.product_name || '').slice(0, 22)}`;
+    text(skuDesc, cx, y + 13, { size: 7.5, bold: true, color: TEXT });
+    const specLine = [
+      item.category_name,
+      item.hsn_sac ? `HSN:${item.hsn_sac}` : null,
+      item.material,
+    ].filter(Boolean).join(' · ').slice(0, 34);
+    if (specLine) text(specLine, cx, y + 24, { size: 6.2, color: MUTED });
     cx += cols[2].w;
 
     // Brand / Colour
     const brandCol = `${(item.brand_name || '').slice(0, 12)} / ${(item.colour_name || 'Std').slice(0, 10)}`;
-    text(brandCol, cx, y + (rowH/2) + 2, { size: 7, color: TEXT });
+    text(brandCol, cx, y + 15, { size: 7, color: TEXT });
     cx += cols[3].w;
 
     // Sizes / Qty
-    const sizeStr = (item.quantities || []).map((q) => `${q.sizeLabel}:${q.quantity}`).join(' ').slice(0, 20) || '-';
-    text(sizeStr, cx, y + (rowH/2) + 2, { size: 6.5, color: MUTED });
+    const sizeStr = (item.quantities || []).map((q) => `${q.sizeLabel}:${q.quantity}`).join(' ').slice(0, 22) || '-';
+    text(sizeStr, cx, y + 15, { size: 6.5, color: MUTED });
     cx += cols[4].w;
 
     // Qty (right aligned)
     const qtyStr = String(item.total_quantity || 0);
-    text(qtyStr, cx + cols[5].w - 12, y + (rowH/2) + 2, { size: 7.5, bold: true, color: NAVY });
+    text(qtyStr, cx + cols[5].w - 12, y + 15, { size: 7.5, bold: true, color: NAVY });
     cx += cols[5].w;
 
     // Rate (right aligned)
     const rateStr = Number(item.final_value_per_unit || item.purchase_price || 0).toFixed(2);
-    text(rateStr, cx + cols[6].w - 14, y + (rowH/2) + 2, { size: 7, color: TEXT });
+    text(rateStr, cx + cols[6].w - 14, y + 15, { size: 7, color: TEXT });
     cx += cols[6].w;
 
     // Amount (right aligned)
     const amtStr = Number(item.line_total || 0).toFixed(2);
-    text(amtStr, cx + cols[7].w - 16, y + (rowH/2) + 2, { size: 7.5, bold: true, color: TEXT });
+    text(amtStr, cx + cols[7].w - 16, y + 15, { size: 7.5, bold: true, color: TEXT });
 
     line(ML, y + rowH, W - MR, y + rowH, '#f1f5f9');
     y += rowH;

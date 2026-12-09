@@ -50,7 +50,22 @@ r.post('/', requirePermission('receipt.create'), ah(async (req, res) => {
   const { poId, deliveryDate, invoiceNumber, invoiceDate, remarks, lines = [], post = true } = req.body || {};
   if (!poId || !lines.length) throw badRequest('poId and at least one receipt line are required');
 
-  const receipt = await withTransaction(async (client) => {
+  const receipt = await withTransaction((client) => createReceipt(client, req, {
+    poId, deliveryDate, invoiceNumber, invoiceDate, remarks, lines, post,
+  }));
+  res.status(201).json({ data: receipt });
+}));
+
+/**
+ * Create (and optionally post) a receipt inside the caller's transaction.
+ * Shared by POST /api/receipts and the LR Tracking goods-received flow, so both
+ * enforce the same over-receipt guard (RB-013), inventory posting and PO status.
+ */
+export async function createReceipt(client, req, {
+  poId, deliveryDate, invoiceNumber, invoiceDate, remarks, lines = [], post = true,
+  lrTrackingId = null, attachments = null,
+}) {
+  {
     // Row lock: concurrent receipts for the same PO are serialized, so the
     // over-receipt guard below (RB-013) can never be raced.
     const { rows: [po] } = await client.query(`SELECT * FROM purchase_orders WHERE id=$1 FOR UPDATE`, [poId]);
@@ -67,9 +82,10 @@ r.post('/', requirePermission('receipt.create'), ah(async (req, res) => {
 
     const newReceiptId = newId();
     await client.query(
-      `INSERT INTO receipts (id, receipt_number, po_id, supplier_id, division_id, delivery_date, invoice_number, invoice_date, received_by, status, remarks)
-       VALUES ($10, $1,$2,$3,$4,$5,$6,$7,$8,'draft',$9)`,
-      [receiptNumber, po.id, po.supplier_id, po.division_id, deliveryDate || businessDate(), invoiceNumber || null, invoiceDate || null, req.user.id, remarks || null, newReceiptId]);
+      `INSERT INTO receipts (id, receipt_number, po_id, supplier_id, division_id, delivery_date, invoice_number, invoice_date, received_by, status, remarks, lr_tracking_id, attachments)
+       VALUES ($10, $1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$11,$12)`,
+      [receiptNumber, po.id, po.supplier_id, po.division_id, deliveryDate || businessDate(), invoiceNumber || null, invoiceDate || null, req.user.id, remarks || null, newReceiptId,
+       lrTrackingId, attachments ? JSON.stringify(attachments) : null]);
     const { rows: [rc] } = await client.query(`SELECT * FROM receipts WHERE id = $1`, [newReceiptId]);
 
     for (const line of lines) {
@@ -109,9 +125,8 @@ r.post('/', requirePermission('receipt.create'), ah(async (req, res) => {
     // must see that state, not the pre-post row.
     const { rows: [saved] } = await client.query(`SELECT * FROM receipts WHERE id=$1`, [rc.id]);
     return saved;
-  });
-  res.status(201).json({ data: receipt });
-}));
+  }
+}
 
 // POST /api/receipts/:id/post — draft → posted: inventory transactions + PO status reconciliation
 r.post('/:id/post', requirePermission('receipt.create'), ah(async (req, res) => {

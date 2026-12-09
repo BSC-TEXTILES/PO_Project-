@@ -8,13 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
-import { query, withTransaction, newId, pool } from '../config/db.js';
+import { query, withTransaction, newId, nextNumber } from '../config/db.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 import { ah, badRequest, notFound, forbidden } from '../utils/httpError.js';
-import { LR_STORE_ALIASES } from '../utils/scope.js';
-import { logAudit } from '../utils/audit.js';
+import { userLocations, normalizeStatus, statusLabel, applyStatusChange, syncPurchaseOrder, locationByCode, broadcast } from '../utils/logistics.js';
+import { syncShipment } from '../utils/logisticsSync.js';
 import { extractRawText, parseLrDocumentText } from '../utils/lrOcr.js';
 import { getTransporterAdapter } from '../utils/transporters/index.js';
+import { uploadsDir } from '../utils/storage.js';
 
 const r = Router();
 
@@ -26,36 +27,33 @@ const LR_VIEW = requirePermission('lr.view');
 const LR_MANAGE = requirePermission('lr.manage');
 const LR_RECEIVE = requirePermission('receipt.create');
 
-// Store codes (both spellings: DVG and DAV) for the caller's divisions.
-// null = unrestricted (super admin).
+// Store codes (BEL / DAV / SHI) the caller may see. null = unrestricted.
 async function myStoreCodes(req) {
   if (req.user.isSuperAdmin) return null;
-  const ids = (req.user.divisionIds || []).map(String);
-  if (!ids.length) return [];
-  const { rows } = await query('SELECT code FROM divisions WHERE id IN ($1)', [ids]);
-  return [...new Set(rows.flatMap((d) => [d.code, LR_STORE_ALIASES[d.code]].filter(Boolean)))];
+  const { locations } = await userLocations(req.user);
+  return locations.map((l) => l.code);
 }
 
-// SQL fragment limiting shipments to the caller's stores. Shipments whose store
-// could not be determined stay visible so someone can assign them.
+// SQL fragment limiting shipments to the caller's locations (and live records only).
 async function lrScopeSql(req, params, col = 'destination_store') {
+  const alias = col.includes('.') ? `${col.split('.')[0]}.` : '';
   const stores = await myStoreCodes(req);
-  if (stores === null) return 'TRUE';
+  if (stores === null) return `${alias}record_state = 'active'`;
   params.push(stores.length ? stores : ['__none__']);
-  return `(${col} IN (${params.length}) OR ${col} IS NULL OR ${col} = '')`;
+  return `(${col} IN ($${params.length}) AND ${alias}record_state = 'active')`;
 }
 
 async function assertShipmentInScope(req, shipment) {
   const stores = await myStoreCodes(req);
-  if (stores === null || !shipment?.destination_store) return;
-  if (!stores.includes(String(shipment.destination_store).toUpperCase())) {
+  if (stores === null) return;
+  if (!stores.includes(String(shipment?.destination_store || '').toUpperCase())) {
     throw forbidden('This shipment belongs to a location outside your assigned scope');
   }
 }
 
 // Ensure upload directory exists
-const UPLOAD_BASE = path.resolve(process.cwd(), 'uploads', 'lr');
-const PROOFS_BASE = path.resolve(process.cwd(), 'uploads', 'pod');
+const UPLOAD_BASE = path.join(uploadsDir, 'lr');
+const PROOFS_BASE = path.join(uploadsDir, 'pod');
 for (const dir of [UPLOAD_BASE, PROOFS_BASE]) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
@@ -117,11 +115,11 @@ r.get('/dashboard', authenticate, LR_VIEW, ah(async (req, res) => {
       SUM(CASE WHEN DATE(created_at) = CURRENT_DATE THEN 1 ELSE 0 END) AS total_lr_uploaded_today,
       SUM(CASE WHEN DATE(booking_date) = CURRENT_DATE THEN 1 ELSE 0 END) AS total_booked_today,
       SUM(CASE WHEN current_status = 'dispatched' THEN 1 ELSE 0 END) AS total_dispatched,
-      SUM(CASE WHEN current_status IN ('in_transit', 'at_hub', 'out_for_delivery') THEN 1 ELSE 0 END) AS total_in_transit,
-      SUM(CASE WHEN current_status = 'delivered' OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS total_delivered,
+      SUM(CASE WHEN current_status IN ('dispatched', 'picked_up', 'in_transit', 'at_transit_hub', 'reached_destination_city', 'out_for_delivery') THEN 1 ELSE 0 END) AS total_in_transit,
+      SUM(CASE WHEN current_status IN ('delivered', 'goods_received', 'partially_received', 'completed') THEN 1 ELSE 0 END) AS total_delivered,
       SUM(CASE WHEN current_status = 'delayed' THEN 1 ELSE 0 END) AS total_delayed,
-      SUM(CASE WHEN current_status IN ('booked', 'dispatched') AND store_received_status = 'pending' THEN 1 ELSE 0 END) AS total_pending,
-      SUM(CASE WHEN current_status = 'exception' THEN 1 ELSE 0 END) AS total_exceptions
+      SUM(CASE WHEN current_status IN ('lr_created', 'awaiting_dispatch') THEN 1 ELSE 0 END) AS total_pending,
+      SUM(CASE WHEN current_status IN ('delivery_failed', 'held_at_location', 'returned_to_supplier') THEN 1 ELSE 0 END) AS total_exceptions
     FROM lr_tracking
     WHERE ${scope}
   `, scopeParams);
@@ -133,10 +131,10 @@ r.get('/dashboard', authenticate, LR_VIEW, ah(async (req, res) => {
       COUNT(*) AS total,
       SUM(CASE WHEN DATE(booking_date) = CURRENT_DATE THEN 1 ELSE 0 END) AS booked_today,
       SUM(CASE WHEN current_status = 'dispatched' THEN 1 ELSE 0 END) AS dispatched,
-      SUM(CASE WHEN current_status IN ('in_transit', 'at_hub', 'out_for_delivery') THEN 1 ELSE 0 END) AS in_transit,
-      SUM(CASE WHEN current_status = 'delivered' OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS received,
+      SUM(CASE WHEN current_status IN ('dispatched', 'picked_up', 'in_transit', 'at_transit_hub', 'reached_destination_city', 'out_for_delivery') THEN 1 ELSE 0 END) AS in_transit,
+      SUM(CASE WHEN current_status IN ('delivered', 'goods_received', 'partially_received', 'completed') THEN 1 ELSE 0 END) AS received,
       SUM(CASE WHEN current_status = 'delayed' THEN 1 ELSE 0 END) AS delayed_count,
-      SUM(CASE WHEN current_status = 'exception' THEN 1 ELSE 0 END) AS exceptions
+      SUM(CASE WHEN current_status IN ('delivery_failed', 'held_at_location', 'returned_to_supplier') THEN 1 ELSE 0 END) AS exceptions
     FROM lr_tracking
     WHERE ${scope}
     GROUP BY destination_store
@@ -172,8 +170,8 @@ r.get('/dashboard', authenticate, LR_VIEW, ah(async (req, res) => {
       transporter_code,
       transporter_name,
       COUNT(*) AS total_shipments,
-      SUM(CASE WHEN current_status IN ('in_transit', 'at_hub', 'out_for_delivery') THEN 1 ELSE 0 END) AS active_in_transit,
-      SUM(CASE WHEN current_status = 'delivered' OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS delivered
+      SUM(CASE WHEN current_status IN ('dispatched', 'picked_up', 'in_transit', 'at_transit_hub', 'reached_destination_city', 'out_for_delivery') THEN 1 ELSE 0 END) AS active_in_transit,
+      SUM(CASE WHEN current_status IN ('delivered', 'goods_received', 'partially_received', 'completed') THEN 1 ELSE 0 END) AS delivered
     FROM lr_tracking
     WHERE ${scope}
     GROUP BY transporter_code, transporter_name
@@ -185,7 +183,7 @@ r.get('/dashboard', authenticate, LR_VIEW, ah(async (req, res) => {
     SELECT
       DATE(created_at) AS date_label,
       COUNT(*) AS uploaded,
-      SUM(CASE WHEN current_status IN ('delivered', 'received') OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS delivered
+      SUM(CASE WHEN current_status IN ('delivered', 'goods_received', 'partially_received', 'completed') THEN 1 ELSE 0 END) AS delivered
     FROM lr_tracking
     WHERE created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY) AND ${scope}
     GROUP BY DATE(created_at)
@@ -258,7 +256,7 @@ r.post('/upload', authenticate, LR_MANAGE, upload.single('document'), ah(async (
   try {
     const poCandidates = await query(`
       SELECT po.id, po.po_number, po.status, po.grand_total, po.po_date,
-             s.name AS supplier_name, l.name AS location_name, l.code AS location_code
+             s.company_name AS supplier_name, l.name AS location_name, l.code AS location_code
       FROM purchase_orders po
       LEFT JOIN suppliers s ON s.id = po.supplier_id
       LEFT JOIN locations l ON l.id = po.location_id
@@ -312,36 +310,32 @@ r.post('/confirm', authenticate, LR_MANAGE, ah(async (req, res) => {
     rawOcrText, ocrConfidence,
   } = req.body || {};
 
-  if (!lrNumber || !lrNumber.trim()) throw badRequest('LR Number is required.');
-  if (!transporterName || !transporterName.trim()) throw badRequest('Transporter Name is required.');
+  if (!lrNumber || !String(lrNumber).trim()) throw badRequest('LR Number is required.');
+  if (!transporterName || !String(transporterName).trim()) throw badRequest('Transporter Name is required.');
 
-  const cleanLr = lrNumber.trim().toUpperCase();
-  const code = (transporterCode || 'other').toLowerCase();
-  const store = ['BEL', 'DAV', 'SHI'].includes(String(destinationStore).toUpperCase()) 
-    ? String(destinationStore).toUpperCase() 
-    : 'BEL';
+  const cleanLr = String(lrNumber).trim().toUpperCase();
+  const code = String(transporterCode || 'other').toLowerCase();
+  const store = String(destinationStore || '').toUpperCase();
+  const stores = await myStoreCodes(req);
+  if (!['BEL', 'DAV', 'SHI'].includes(store)) throw badRequest('Choose the destination location (BEL, DAV or SHI).');
+  if (stores !== null && !stores.includes(store)) throw forbidden(`You do not have access to location ${store}`);
 
-  // Check duplicate LR entry
   const { rows: dupCheck } = await query(
-    'SELECT id FROM lr_tracking WHERE lr_number = $1 AND transporter_code = $2 LIMIT 1',
-    [cleanLr, code]
-  );
+    'SELECT id FROM lr_tracking WHERE lr_number = $1 AND transporter_code = $2 LIMIT 1', [cleanLr, code]);
   if (dupCheck.length > 0) {
     return res.status(409).json({
-      error: { message: `LR Number "${cleanLr}" for ${transporterName} already exists in the system.`, code: 'DUPLICATE_LR' }
+      error: { message: `LR Number "${cleanLr}" for ${transporterName} already exists in the system.`, code: 'DUPLICATE_LR' },
     });
   }
+  const loc = await locationByCode(store);
 
   const result = await withTransaction(async (tx) => {
-    // 1. Save lr_documents
     const docId = newId();
     await tx.query(`
       INSERT INTO lr_documents (id, file_url, original_filename, mime_type, file_size, sha256_hash, uploaded_by)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `, [docId, fileUrl || '', originalFilename || 'lr-document', mimeType || 'image/jpeg', fileSize || 0, sha256Hash || null, req.user.id]);
 
-    // 2. Save lr_extracted_details
-    const extractedId = newId();
     await tx.query(`
       INSERT INTO lr_extracted_details (
         id, lr_document_id, lr_number, transporter_name, transporter_code,
@@ -351,98 +345,70 @@ r.post('/confirm', authenticate, LR_MANAGE, ah(async (req, res) => {
         raw_ocr_text, ocr_confidence, is_verified, verified_by, verified_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, NOW())
     `, [
-      extractedId, docId, cleanLr, transporterName, code,
-      consignorName || null, consigneeName || null, originLocation || 'Origin', destinationLocation || store,
+      newId(), docId, cleanLr, transporterName, code,
+      consignorName || null, consigneeName || null, originLocation || null, destinationLocation || store,
       bookingDate || null, dispatchDate || null, invoiceNumber || null, ewayBillNumber || null,
       packageCount || 1, totalWeightKg || null, goodsDescription || null, vehicleNumber || null,
-      rawOcrText || null, JSON.stringify(ocrConfidence || {}), req.user.id
+      rawOcrText || null, JSON.stringify(ocrConfidence || {}), req.user.id,
     ]);
 
-    // 3. Resolve PO Number and Supplier info if poId provided
-    let poNumber = null;
-    let supplierId = null;
-    let supplierName = null;
+    // Link to a PO of the same location only (no cross-location mixing).
+    let po = null;
     if (poId) {
-      const { rows: [po] } = await tx.query(`
-        SELECT po.po_number, po.supplier_id, s.name AS supplier_name
-        FROM purchase_orders po
-        LEFT JOIN suppliers s ON s.id = po.supplier_id
-        WHERE po.id = ? LIMIT 1
-      `, [poId]);
-      if (po) {
-        poNumber = po.po_number;
-        supplierId = po.supplier_id;
-        supplierName = po.supplier_name;
-
-        // Automatically update Purchase Order tracking fields
-        await tx.query(`
-          UPDATE purchase_orders
-          SET lr_number = ?,
-              transporter_name = ?,
-              transporter_code = ?,
-              dispatch_date = COALESCE(?, CURRENT_DATE),
-              shipment_status = 'in_transit'
-          WHERE id = ?
-        `, [cleanLr, transporterName, code, dispatchDate || null, poId]);
+      const { rows: [p] } = await tx.query(`
+        SELECT po.id, po.po_number, po.supplier_id, po.division_id, po.grand_total, s.company_name AS supplier_name
+          FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ? LIMIT 1`, [poId]);
+      if (!p) throw badRequest('Selected purchase order was not found.');
+      if (loc?.division_id && String(p.division_id) !== String(loc.division_id)) {
+        throw badRequest(`PO ${p.po_number} does not belong to location ${store}.`);
       }
+      po = p;
     }
 
-    // 4. Create primary lr_tracking record
     const trackingId = newId();
+    const trackingCode = await nextNumber(tx, `LRT-${store}`, loc?.division_id || null, new Date().getFullYear());
     await tx.query(`
       INSERT INTO lr_tracking (
-        id, lr_number, transporter_code, transporter_name,
-        po_id, po_number, lr_document_id, supplier_id, supplier_name, invoice_number,
-        origin, destination_store, current_status, store_received_status,
-        current_location, package_count, total_weight_kg,
-        booking_date, dispatch_date, expected_delivery_date,
-        sync_status, notes, created_by
-      ) VALUES (
-        ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, 'in_transit', 'pending',
-        ?, ?, ?,
-        ?, ?, ?,
-        'initial', ?, ?
-      )
+        id, tracking_code, record_state, lr_number, transporter_code, transporter_name,
+        po_id, po_number, po_value, lr_document_id, supplier_id, supplier_name, invoice_number,
+        origin, destination_store, destination_location, current_status, store_received_status,
+        current_location, package_count, total_weight_kg, vehicle_number, eway_bill_number,
+        booking_date, lr_date, dispatch_date, dispatch_location, sync_status, notes,
+        created_by, updated_by, status_changed_at
+      ) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'lr_created', 'pending',
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, ?, ?, UTC_TIMESTAMP(6))
     `, [
-      trackingId, cleanLr, code, transporterName,
-      poId || null, poNumber, docId, supplierId, supplierName || consignorName || null, invoiceNumber || null,
-      originLocation || 'Origin', store,
-      originLocation || 'Origin Hub', packageCount || 1, totalWeightKg || null,
-      bookingDate || null, dispatchDate || null, null,
-      goodsDescription || null, req.user.id
+      trackingId, trackingCode, cleanLr, code, transporterName,
+      po?.id || null, po?.po_number || null, po?.grand_total ?? null, docId, po?.supplier_id || null,
+      po?.supplier_name || consignorName || null, invoiceNumber || null,
+      originLocation || 'Origin', store, destinationLocation || loc?.city || store,
+      originLocation || null, packageCount || 1, totalWeightKg || null,
+      vehicleNumber ? String(vehicleNumber).toUpperCase() : null, ewayBillNumber || null,
+      bookingDate || null, bookingDate || null, dispatchDate || null, originLocation || null,
+      goodsDescription || null, req.user.id, req.user.id,
     ]);
 
-    // 5. Initial Tracking Timeline Milestones
-    const ev1 = newId();
+    // One honest milestone: the LR was registered. Movement comes from the
+    // transporter API or manual updates, never assumed.
     await tx.query(`
-      INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, location, remarks, source, created_by)
-      VALUES (?, ?, NOW(), 'LR Created', ?, 'LR Document uploaded and verified', 'ocr_booking', ?)
-    `, [ev1, trackingId, originLocation || 'Origin', req.user.id]);
+      INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, status_code, location, remarks, source, created_by)
+      VALUES (?, ?, UTC_TIMESTAMP(6), ?, 'lr_created', ?, 'LR document uploaded and verified', 'ocr_booking', ?)
+    `, [newId(), trackingId, statusLabel('lr_created'), originLocation || null, req.user.id]);
 
-    const ev2 = newId();
-    await tx.query(`
-      INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, location, remarks, source, created_by)
-      VALUES (?, ?, NOW(), 'In Transit', ?, CONCAT('Dispatched via ', ?), 'transporter_api', ?)
-    `, [ev2, trackingId, originLocation || 'Origin Hub', transporterName, req.user.id]);
-
-    // 6. Audit Trail
     await tx.query(`
       INSERT INTO lr_audit_logs (id, lr_tracking_id, action_type, performed_by, details, ip_address)
       VALUES (?, ?, 'create_lr', ?, ?, ?)
-    `, [
-      newId(), trackingId, req.user.id,
-      JSON.stringify({ lrNumber: cleanLr, transporter: transporterName, poId, store }),
-      req.ip || '127.0.0.1'
-    ]);
+    `, [newId(), trackingId, req.user.id, JSON.stringify({ lrNumber: cleanLr, transporter: transporterName, poId: po?.id || null, store, via: 'ocr' }), String(req.ip || '').slice(0, 50)]);
 
-    return { trackingId, lrNumber: cleanLr, docId };
+    if (po) await syncPurchaseOrder(tx, po.id);
+    return { trackingId, trackingCode, lrNumber: cleanLr };
   });
+  broadcast('purchase_orders');
 
   res.status(201).json({
     message: 'LR tracking record created successfully.',
     trackingId: result.trackingId,
+    trackingCode: result.trackingCode,
     lrNumber: result.lrNumber,
   });
 }));
@@ -613,88 +579,19 @@ r.get('/shipments/:id', authenticate, LR_VIEW, ah(async (req, res) => {
 // 6. POST /api/lr/shipments/:id/track — Live Transporter Tracking Execution
 // ─────────────────────────────────────────────────────────────────────────────
 r.post('/shipments/:id/track', authenticate, LR_MANAGE, ah(async (req, res) => {
-  const { id } = req.params;
-  const { rows: [shipment] } = await query(
-    'SELECT * FROM lr_tracking WHERE id = $1 LIMIT 1',
-    [id]
-  );
+  const { rows: [shipment] } = await query('SELECT * FROM lr_tracking WHERE id = $1 LIMIT 1', [req.params.id]);
   if (!shipment) throw notFound('Shipment not found');
   await assertShipmentInScope(req, shipment);
-
-  const { rows: [transporterConfig] } = await query(
-    'SELECT * FROM transporter_integrations WHERE code = $1 LIMIT 1',
-    [shipment.transporter_code]
-  );
-
-  const adapter = getTransporterAdapter(shipment.transporter_code, transporterConfig || {});
-  const startTime = Date.now();
-
-  let trackResult;
-  let syncStatus = 'success';
-  let syncError = null;
-
-  try {
-    trackResult = await adapter.trackShipment(shipment.lr_number, shipment);
-  } catch (err) {
-    syncStatus = 'failed';
-    syncError = err.message;
-    trackResult = {
-      currentStatus: shipment.current_status,
-      currentLocation: shipment.current_location,
-      trackingUrl: adapter.getTrackingUrl(shipment.lr_number),
-      events: [],
-    };
-  }
-
-  const durationMs = Date.now() - startTime;
-
-  // Persist tracking result & new events
-  await withTransaction(async (tx) => {
-    await tx.query(`
-      UPDATE lr_tracking
-      SET current_status = ?,
-          current_location = COALESCE(?, current_location),
-          expected_delivery_date = COALESCE(?, expected_delivery_date),
-          last_sync_at = NOW(),
-          sync_status = ?,
-          sync_error = ?
-      WHERE id = ?
-    `, [
-      trackResult.currentStatus || shipment.current_status,
-      trackResult.currentLocation || shipment.current_location,
-      trackResult.expectedDeliveryDate || shipment.expected_delivery_date,
-      syncStatus,
-      syncError,
-      id,
-    ]);
-
-    // Insert new events if returned by adapter
-    if (Array.isArray(trackResult.events)) {
-      for (const ev of trackResult.events) {
-        await tx.query(`
-          INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, location, remarks, source, created_by)
-          VALUES (?, ?, ?, ?, ?, ?, 'transporter_api', ?)
-        `, [newId(), id, ev.eventTime || new Date(), ev.status, ev.location || '', ev.remarks || '', req.user.id]);
-      }
-    }
-
-    // Record sync log
-    await tx.query(`
-      INSERT INTO shipment_sync_logs (id, lr_tracking_id, transporter_code, sync_type, status, response_payload, error_message, duration_ms)
-      VALUES (?, ?, 'manual_refresh', ?, ?, ?, ?)
-    `, [
-      newId(), id, shipment.transporter_code, syncStatus,
-      JSON.stringify(trackResult || {}), syncError, durationMs
-    ]);
-  });
-
+  const outcome = await syncShipment(shipment.id, { syncType: 'manual_refresh', userId: req.user.id });
+  const { rows: [fresh] } = await query('SELECT current_status, current_location, last_sync_at, sync_status FROM lr_tracking WHERE id = $1', [shipment.id]);
   res.json({
-    message: 'Shipment tracking updated successfully.',
-    status: trackResult.currentStatus,
-    currentLocation: trackResult.currentLocation,
-    liveTrackingUrl: trackResult.trackingUrl,
-    lastSyncAt: new Date().toISOString(),
-    syncStatus,
+    message: outcome.message,
+    mode: outcome.mode,
+    status: fresh.current_status,
+    currentLocation: fresh.current_location,
+    liveTrackingUrl: outcome.portalUrl,
+    lastSyncAt: fresh.last_sync_at,
+    syncStatus: fresh.sync_status,
   });
 }));
 
@@ -702,34 +599,22 @@ r.post('/shipments/:id/track', authenticate, LR_MANAGE, ah(async (req, res) => {
 // 7. POST /api/lr/shipments/:id/events — Add Manual Tracking Milestone
 // ─────────────────────────────────────────────────────────────────────────────
 r.post('/shipments/:id/events', authenticate, LR_MANAGE, ah(async (req, res) => {
-  const { id } = req.params;
   const { status, location, remarks } = req.body || {};
-  if (!status || !status.trim()) throw badRequest('Status milestone is required.');
-
-  const { rows: [shipment] } = await query('SELECT id, destination_store FROM lr_tracking WHERE id = $1 LIMIT 1', [id]);
-  if (!shipment) throw notFound('Shipment not found');
-  await assertShipmentInScope(req, shipment);
-
-  const evId = newId();
-  await withTransaction(async (tx) => {
-    await tx.query(`
-      INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, location, remarks, source, created_by)
-      VALUES (?, ?, NOW(), ?, ?, ?, 'manual_update', ?)
-    `, [evId, id, status.trim(), location || '', remarks || '', req.user.id]);
-
-    const adapter = getTransporterAdapter();
-    const normalized = adapter.normalizeStatus(status);
-
-    await tx.query(`
-      UPDATE lr_tracking
-      SET current_status = ?,
-          current_location = COALESCE(?, current_location),
-          updated_at = NOW()
-      WHERE id = ?
-    `, [normalized, location || null, id]);
+  if (!status || !String(status).trim()) throw badRequest('Status milestone is required.');
+  const code = normalizeStatus(status);
+  if (!code) throw badRequest('Unknown status. Use one of the LR Tracking workflow statuses.');
+  if (['goods_received', 'partially_received'].includes(code)) throw badRequest('Record goods received from the Goods Received screen.');
+  if (code === 'delivered' && !(req.user.isSuperAdmin || req.user.permissions.includes('lr.confirm_delivery'))) {
+    throw forbidden('Only users allowed to confirm deliveries can mark a shipment delivered manually');
+  }
+  const out = await withTransaction(async (tx) => {
+    const { rows: [shipment] } = await tx.query('SELECT * FROM lr_tracking WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!shipment) throw notFound('Shipment not found');
+    await assertShipmentInScope(req, shipment);
+    return applyStatusChange(tx, shipment, { status: code, location: location || null, remarks: remarks || null, source: 'manual_update', userId: req.user.id });
   });
-
-  res.status(201).json({ message: 'Tracking event recorded.', eventId: evId });
+  broadcast('purchase_orders');
+  res.status(201).json({ message: 'Tracking event recorded.', eventId: out.eventId });
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -745,87 +630,59 @@ r.post('/shipments/:id/receive', authenticate, LR_RECEIVE, podUpload.array('proo
   const { rows: [shipment] } = await query('SELECT * FROM lr_tracking WHERE id = $1 LIMIT 1', [id]);
   if (!shipment) throw notFound('Shipment not found');
   await assertShipmentInScope(req, shipment);
+  if (['completed', 'cancelled', 'returned_to_supplier'].includes(shipment.current_status)) {
+    throw badRequest('This shipment is closed.');
+  }
 
   const empName = receivingEmployeeName?.trim() || req.user.fullName || req.user.username;
   const expected = parseInt(packagesExpected, 10) || shipment.package_count || 1;
-  const received = parseInt(packagesReceived, 10) || expected;
+  const received = Number.isInteger(parseInt(packagesReceived, 10)) ? parseInt(packagesReceived, 10) : expected;
   const damaged = parseInt(packagesDamaged, 10) || 0;
   const missing = parseInt(packagesMissing, 10) || 0;
-
+  const condition = ['good', 'damaged', 'partial', 'excess'].includes(conditionStatus) ? conditionStatus : 'good';
   const receiptId = newId();
   const files = req.files || [];
 
   await withTransaction(async (tx) => {
-    // 1. Record shipment receipt
     await tx.query(`
       INSERT INTO shipment_receipts (
         id, lr_tracking_id, po_id, received_by, receiving_employee_name,
         received_at, packages_expected, packages_received, packages_damaged, packages_missing,
         condition_status, remarks, pod_number
-      ) VALUES (?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?)
-    `, [
-      receiptId, id, shipment.po_id, req.user.id, empName,
-      expected, received, damaged, missing, conditionStatus, remarks, podNumber || null
-    ]);
+      ) VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6), ?, ?, ?, ?, ?, ?, ?)
+    `, [receiptId, id, shipment.po_id, req.user.id, empName, expected, received, damaged, missing, condition, remarks, podNumber || null]);
 
-    // 2. Save uploaded delivery proof files
     for (const f of files) {
-      const proofId = newId();
-      const pUrl = `/uploads/pod/${f.filename}`;
       await tx.query(`
-        INSERT INTO shipment_delivery_proofs (
-          id, lr_tracking_id, proof_type, file_url, file_name, file_size, mime_type, uploaded_by, notes
-        ) VALUES (?, ?, 'delivery_photo', ?, ?, ?, ?, ?, ?)
-      `, [proofId, id, pUrl, f.originalname, f.size, f.mimetype, req.user.id, remarks || null]);
+        INSERT INTO shipment_delivery_proofs (id, lr_tracking_id, proof_type, file_url, file_name, file_size, mime_type, uploaded_by, notes)
+        VALUES (?, ?, 'delivery_photo', ?, ?, ?, ?, ?, ?)
+      `, [newId(), id, `/uploads/pod/${f.filename}`, f.originalname, f.size, f.mimetype, req.user.id, remarks || null]);
     }
 
-    // 3. Update shipment status (Keep transporter delivered and store received distinct)
-    const storeStatus = (damaged > 0 || missing > 0 || received < expected) ? 'discrepancy' : 'received_verified';
+    // Package-level receipt. PO quantities are only changed by a goods receipt
+    // with product quantities (LR Tracking → Goods Received), never here.
+    const short = received < expected;
+    const storeStatus = (damaged > 0 || missing > 0) ? 'discrepancy' : (short ? 'partially_received' : 'received_verified');
+    await applyStatusChange(tx, shipment, {
+      status: short ? 'partially_received' : 'goods_received',
+      location: shipment.destination_location || shipment.destination_store,
+      remarks: `Received by ${empName}: ${received}/${expected} packages, condition ${condition}.`,
+      source: 'store_receiving', userId: req.user.id,
+    });
     await tx.query(`
-      UPDATE lr_tracking
-      SET store_received_status = ?,
-          store_received_at = NOW(),
-          current_status = 'delivered',
-          updated_at = NOW()
-      WHERE id = ?
-    `, [storeStatus, id]);
+      UPDATE lr_tracking SET store_received_status = ?, store_received_at = UTC_TIMESTAMP(6),
+             transporter_delivered_at = COALESCE(transporter_delivered_at, UTC_TIMESTAMP(6))
+       WHERE id = ?`, [storeStatus, id]);
+    await syncPurchaseOrder(tx, shipment.po_id);
 
-    // 4. Milestone event: Goods Received and Verified
-    await tx.query(`
-      INSERT INTO lr_tracking_events (id, lr_tracking_id, event_time, status, location, remarks, source, created_by)
-      VALUES (?, ?, NOW(), 'Received and Verified', ?, ?, 'store_receiving', ?)
-    `, [
-      newId(), id, shipment.destination_store || 'Store Branch',
-      `Verified by ${empName}. Received: ${received}/${expected} pkgs. Condition: ${conditionStatus}.`,
-      req.user.id
-    ]);
-
-    // 5. If linked to a PO, update PO status accordingly
-    if (shipment.po_id) {
-      const newPoStatus = (storeStatus === 'received_verified') ? 'received' : 'partially_received';
-      await tx.query(`
-        UPDATE purchase_orders
-        SET shipment_status = 'received',
-            status = CASE WHEN status NOT IN ('closed', 'cancelled') THEN ? ELSE status END
-        WHERE id = ?
-      `, [newPoStatus, shipment.po_id]);
-    }
-
-    // 6. Audit log
     await tx.query(`
       INSERT INTO lr_audit_logs (id, lr_tracking_id, action_type, performed_by, details, ip_address)
       VALUES (?, ?, 'goods_received', ?, ?, ?)
-    `, [
-      newId(), id, req.user.id,
-      JSON.stringify({ received, expected, damaged, missing, conditionStatus, empName }),
-      req.ip || '127.0.0.1'
-    ]);
+    `, [newId(), id, req.user.id, JSON.stringify({ received, expected, damaged, missing, condition, empName }), String(req.ip || '').slice(0, 50)]);
   });
+  broadcast('purchase_orders');
 
-  res.status(201).json({
-    message: 'Shipment goods received and verified successfully.',
-    receiptId,
-  });
+  res.status(201).json({ message: 'Shipment goods received and verified successfully.', receiptId });
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -108,3 +108,30 @@ Statements preceded by `-- @fk table.name`, `-- @column table.col` or `-- @index
 | `approval_instances` | `idx_ai_po_created` | `(po_id, created_at)` | Latest approval per PO (010) |
 | `purchase_order_remarks` | `idx_po_remarks_po` | `(po_id, created_at)` | Internal remarks panel (010) |
 | `user_sessions` | `idx_sessions_token` | `(token_hash, expires_at)` | Real-time auth verification |
+
+### 4.2 Migration 011 — Logistics management (December 2026)
+
+`011_logistics_management.sql` (identical copies in `database/mysql` and `backend/database/mysql`). It is additive and deletes no rows.
+
+The spec's logistics tables map onto the existing LR tables instead of duplicating them:
+
+| Spec table | Actual table |
+|---|---|
+| logistics_tracking | `lr_tracking` |
+| tracking events | `lr_tracking_events` |
+| locations | `shipment_locations` |
+| transporters / integrations | `transporter_integrations` |
+| sync logs | `shipment_sync_logs` |
+| delivery receipts | `receipts` + `shipment_receipts` |
+| documents | `logistics_documents` (**new**) |
+
+- `lr_tracking`:
+  - `current_status` changes from ENUM to `VARCHAR(40)`. Legacy values are mapped: booked→lr_created, at_hub→at_transit_hub, exception→held_at_location.
+  - `lr_number` and `transporter_name` become nullable, so drafts can exist.
+  - New columns: `tracking_code` (unique), `record_state` (draft/active), `client_key` (unique), `row_version`, the transport and dispatch fields, `integration_mode`, `status_changed_at`, `delivery_confirmed_by`, `delay_notified_at`, `updated_by`.
+  - New FK `lr_tracking_po_id_fkey` → `purchase_orders(id)` ON DELETE SET NULL. Orphan `po_id` values are nulled first.
+- `lr_tracking_events`: new columns `status_code`, `previous_status`, `previous_location`, `document_id`, `external_event_id`, with a unique key on (`lr_tracking_id`, `external_event_id`) for webhook/poll deduplication.
+- `transporter_integrations`: new columns for contact details, `integration_type` (manual/rest_api/webhook), `response_mapping` JSON, `webhook_secret`, `last_sync_at`, `last_error`.
+- `receipts.lr_tracking_id` and `shipment_receipts.receipt_id` link goods receipts to shipments.
+- New permissions: `lr.all_locations`, `lr.confirm_delivery`, `lr.settings`, `lr.export`, with role grants. Adds a `settings` row with key `logistics`.
+- **Back up before deploying** (`npm run db:backup`). `autoMigrate` applies 011 on the next boot.

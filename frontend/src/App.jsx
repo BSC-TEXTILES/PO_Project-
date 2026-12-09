@@ -58,12 +58,25 @@ const Checkout = lazy(() => import('./pages/Checkout.jsx'));
 const ImportData = lazy(() => import('./pages/ImportData.jsx'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage.jsx'));
 
-// LR Tracking System (Universal Access)
-const LRTrackingLayout = lazy(() => import('./pages/LRTracking/LRTrackingLayout.jsx'));
-const LRDashboard = lazy(() => import('./pages/LRTracking/LRDashboard.jsx'));
+// LR Tracking & Logistics Management
+const LogisticsLayout = lazy(() => import('./pages/Logistics/LogisticsLayout.jsx'));
+const LogisticsDashboard = lazy(() => import('./pages/Logistics/LogisticsDashboard.jsx'));
+const TrackingList = lazy(() => import('./pages/Logistics/TrackingList.jsx'));
+const TrackingForm = lazy(() => import('./pages/Logistics/TrackingForm.jsx'));
+const TrackingDetail = lazy(() => import('./pages/Logistics/TrackingDetail.jsx'));
+const GoodsReceive = lazy(() => import('./pages/Logistics/GoodsReceive.jsx'));
+const LocationWise = lazy(() => import('./pages/Logistics/LocationWise.jsx'));
+const Transporters = lazy(() => import('./pages/Logistics/Transporters.jsx'));
+const TrackingHistory = lazy(() => import('./pages/Logistics/TrackingHistory.jsx'));
+const LogisticsReports = lazy(() => import('./pages/Logistics/LogisticsReports.jsx'));
+const LogisticsSettings = lazy(() => import('./pages/Logistics/LogisticsSettings.jsx'));
 const LRUpload = lazy(() => import('./pages/LRTracking/LRUpload.jsx'));
-const LRTrackOrder = lazy(() => import('./pages/LRTracking/LRTrackOrder.jsx'));
-const LRGoodsReceiving = lazy(() => import('./pages/LRTracking/LRGoodsReceiving.jsx'));
+
+// Old LR Tracking URLs (bookmarks, PO page links) keep working.
+function LegacyLrRedirect({ to }) {
+  const { search } = useLocation();
+  return <Navigate to={`${to}${search}`} replace />;
+}
 
 function RequireAuth({ children, permission, superAdmin }) {
   const { user, hasPermission, loading, isSignedIn } = useAuth();
@@ -160,12 +173,29 @@ export default function App() {
                 <Route path="/purchase-orders/new" element={<RequireAuth permission="po.create"><POCreate /></RequireAuth>} />
                 <Route path="/purchase-orders/:id" element={<RequireAuth permission="po.view"><PODetails /></RequireAuth>} />
 
-                {/* LR Tracking Module — Available to all authenticated users */}
-                <Route path="/lr-tracking" element={<RequireAuth><LRTrackingLayout /></RequireAuth>}>
-                  <Route index element={<LRDashboard />} />
-                  <Route path="upload" element={<LRUpload />} />
-                  <Route path="track" element={<LRTrackOrder />} />
-                  <Route path="receiving" element={<LRGoodsReceiving />} />
+                {/* LR Tracking & Logistics — lr.view; actions are checked again by the API */}
+                <Route path="/lr-tracking" element={<RequireAuth permission="lr.view"><LogisticsLayout /></RequireAuth>}>
+                  <Route index element={<LogisticsDashboard />} />
+                  <Route path="all" element={<TrackingList key="all" pageKey="all" />} />
+                  <Route path="new" element={<TrackingForm key="new" />} />
+                  <Route path="locations" element={<LocationWise />} />
+                  <Route path="in-transit" element={<TrackingList key="in-transit" pageKey="in-transit" />} />
+                  <Route path="pending-dispatch" element={<TrackingList key="pending-dispatch" pageKey="pending-dispatch" />} />
+                  <Route path="out-for-delivery" element={<TrackingList key="out-for-delivery" pageKey="out-for-delivery" />} />
+                  <Route path="delivered" element={<TrackingList key="delivered" pageKey="delivered" />} />
+                  <Route path="delayed" element={<TrackingList key="delayed" pageKey="delayed" />} />
+                  <Route path="goods-received" element={<TrackingList key="goods-received" pageKey="goods-received" />} />
+                  <Route path="transporters" element={<Transporters />} />
+                  <Route path="history" element={<TrackingHistory />} />
+                  <Route path="reports" element={<LogisticsReports />} />
+                  <Route path="settings" element={<LogisticsSettings />} />
+                  <Route path="t/:id" element={<TrackingDetail />} />
+                  <Route path="t/:id/edit" element={<TrackingForm />} />
+                  <Route path="t/:id/receive" element={<GoodsReceive />} />
+                  <Route path="scan" element={<LRUpload />} />
+                  <Route path="upload" element={<LegacyLrRedirect to="/lr-tracking/scan" />} />
+                  <Route path="track" element={<LegacyLrRedirect to="/lr-tracking/all" />} />
+                  <Route path="receiving" element={<LegacyLrRedirect to="/lr-tracking/goods-received" />} />
                 </Route>
 
                 <Route path="/calendar" element={<RequireAuth permission="calendar.view"><Calendar /></RequireAuth>} />

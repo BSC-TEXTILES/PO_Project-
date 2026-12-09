@@ -20,7 +20,8 @@
     "test:roles": "node tests/role-dashboards.e2e.mjs",
     "test:po": "node tests/po-lifecycle.e2e.mjs",
     "test:crud": "node tests/crud.e2e.mjs",
-    "test:sweep": "node tests/api-sweep.mjs"
+    "test:sweep": "node tests/api-sweep.mjs",
+    "test:logistics": "node tests/logistics.e2e.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

@@ -123,3 +123,20 @@
 - Distributions `frontend/dist`, `backend/dist`, `public`, `backend/public` and `dist` were re-copied after the build: 57 identical assets and one identical `index.html` in each.
 - Still open: the production database rejects the configured account (`ER_ACCESS_DENIED_ERROR`), so migration 010 and all runtime checks are unproven on the live server.
 
+
+## LR Tracking / Logistics module (9 December 2026)
+
+- New API `/api/logistics` (`backend/src/routes/logistics.js`). It is mounted **before** `/api/auth` because the public `/webhooks/:code` route must not hit the blanket authentication on the bare `/api` routers.
+- `delayed` is a reserved word in MySQL 8. Never use it as a column alias (use `delayed_count`).
+- Location codes are BEL/DAV/SHI; division codes are BLG/DVG/SMG. Convert with `toStoreCode` / `toDivisionCode` in `utils/logistics.js`.
+- Invariants:
+  - Every status change goes through `applyStatusChange`, which stores the event, syncs the PO shipment fields and notifies.
+  - Only `createReceipt` (receipts.js) changes PO received quantities or PO status.
+  - Data from a transporter can never set the receipt statuses.
+- Legacy bugs fixed in `routes/lrTracking.js`:
+  - The scope filter used a literal `IN (1)`, which hid every shipment from non-admins.
+  - The query used `s.name` where the column is `s.company_name`.
+  - `/confirm` inserted a fake "In Transit" event.
+  - Legacy receive overwrote the PO status.
+- The old pages in `frontend/src/pages/LRTracking/*` are no longer routed, except `LRUpload` (`/lr-tracking/scan`). Old URLs (`/upload`, `/track`, `/receiving`) redirect.
+- Tests: with the throwaway-DB env vars, `node tests/logistics.e2e.mjs` gives 86/86 passing.
