@@ -41,6 +41,10 @@ BSC Textiles operates large retail outlets and manufacturing fulfillment centers
 - **REQ-AUTH-002**: Stateless JWT issuance paired with stateful revocation tracking in `user_sessions`.
 - **REQ-AUTH-003**: Mandatory profile completion for newly provisioned user accounts prior to first application use.
 - **REQ-AUTH-004**: Multi-location scoping enabling users to view data specific to Belagavi (`BEL`), Davanagere (`DVG`), Shivamogga (`SHI`), or aggregate `All Locations`.
+- **REQ-AUTH-005**: Default deny — a self-registered account is inactive until an administrator activates it, and an account without roles or overrides can read no business data.
+- **REQ-AUTH-006**: Deactivation, password reset and "Sign out everywhere" end all of the user's sessions immediately; permission and role changes apply on the user's next request and refresh their navigation without a reload.
+- **REQ-AUTH-007**: No self-escalation — users cannot change their own access; delegated role managers cannot grant permissions they lack; granting Super Admin requires the acting administrator's password; every change is audited with before/after values and a request id.
+- **REQ-AUTH-008**: Roles & Permissions page shows live counts (users active/inactive, awaiting activation, active without a role, users with denied permissions, roles, custom roles).
 
 ### Module 2: Purchase Order Lifecycle & Workflows
 - **REQ-PO-001**: Draft PO creation with auto-generated sequential PO numbers (`PO-YYMM-XXXX`).
@@ -83,6 +87,9 @@ BSC Textiles operates large retail outlets and manufacturing fulfillment centers
 - **REQ-REP-001**: Real-time dashboard KPI widgets (Total POs, Received, In-Transit, Pending Approvals).
 - **REQ-REP-002**: Standard date-range bar presets: `All Time`, `Today`, `Yesterday`, `This Week`, `This Month`, and `Custom Range`.
 - **REQ-REP-003**: Brand-wise volume, spend, and fulfillment timeliness reporting with one-click Excel export.
+- **REQ-REP-004**: Operations dashboard shows 8 KPIs (Total POs, Pending Approvals, Approved, In Transit, Partially Received, Fully Received, Delayed Shipments, Total Purchase Value) as animated counters; each opens the matching filtered list, and each shipment count equals that list's row count.
+- **REQ-REP-005**: Water-fill progress gauges (orders completed, goods received by accepted quantity, shipments delivered, approvals cleared; per-PO and per-line received; per-shipment stage) animate to the exact database ratio, show "—" when there is nothing to measure, and respect reduced-motion preferences.
+- **REQ-REP-006**: Dashboard and PO details refresh in place when another user changes orders, approvals, receipts or shipments (WebSocket change bus — no page reload).
 
 ---
 

@@ -21,7 +21,7 @@
 .lr-title-group h1 {
   font-size: 26px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--ink);
   margin: 0 0 6px 0;
   display: flex;
   align-items: center;
@@ -29,7 +29,7 @@
 }
 
 .lr-title-group p {
-  color: #64748b;
+  color: var(--muted);
   margin: 0;
   font-size: 14px;
 }
@@ -40,7 +40,7 @@
   background: #f1f5f9;
   padding: 4px;
   border-radius: 10px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--line);
 }
 
 .lr-nav-tab {
@@ -60,13 +60,13 @@
 }
 
 .lr-nav-tab:hover {
-  color: #1e40af;
+  color: var(--accent-hover);
   background: rgba(255, 255, 255, 0.7);
 }
 
 .lr-nav-tab.active {
   background: #ffffff;
-  color: #1d4ed8;
+  color: var(--accent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
@@ -80,7 +80,7 @@
 
 .lr-kpi-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--line);
   border-radius: 12px;
   padding: 18px 20px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
@@ -99,14 +99,14 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #64748b;
+  color: var(--muted);
   margin-bottom: 8px;
 }
 
 .lr-kpi-val {
   font-size: 28px;
   font-weight: 800;
-  color: #0f172a;
+  color: var(--ink);
   line-height: 1.1;
   margin-bottom: 4px;
 }
@@ -118,7 +118,7 @@
 
 .lr-kpi-card.blue { border-left: 4px solid #3b82f6; }
 .lr-kpi-card.cyan { border-left: 4px solid #06b6d4; }
-.lr-kpi-card.amber { border-left: 4px solid #f59e0b; }
+.lr-kpi-card.amber { border-left: 4px solid var(--warning); }
 .lr-kpi-card.green { border-left: 4px solid #10b981; }
 .lr-kpi-card.red { border-left: 4px solid #ef4444; }
 .lr-kpi-card.purple { border-left: 4px solid #8b5cf6; }
@@ -159,7 +159,7 @@
 
 .lr-loc-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 22px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
@@ -179,15 +179,15 @@
   font-weight: 800;
   padding: 4px 10px;
   border-radius: 6px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--accent-light);
+  color: var(--accent);
   letter-spacing: 0.05em;
 }
 
 .lr-loc-name {
   font-size: 16px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .lr-loc-stats-row {
@@ -212,14 +212,14 @@
 .lr-loc-stat-box .txt {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--muted);
   text-transform: uppercase;
 }
 
 /* Upload Interface Styles */
 .lr-upload-box {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 32px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
@@ -238,7 +238,7 @@
 }
 
 .lr-drop-zone:hover {
-  background: #eff6ff;
+  background: var(--accent-light);
   border-color: #3b82f6;
 }
 
@@ -264,12 +264,12 @@
 }
 
 .lr-upload-btn.camera {
-  background: #1d4ed8;
+  background: var(--accent);
   color: #ffffff;
 }
 
 .lr-upload-btn.camera:hover {
-  background: #1e40af;
+  background: var(--accent-hover);
 }
 
 .lr-upload-btn.gallery {
@@ -279,7 +279,7 @@
 }
 
 .lr-upload-btn.gallery:hover {
-  background: #e2e8f0;
+  background: var(--line);
 }
 
 /* Verification Form Grid */
@@ -310,7 +310,7 @@
   border-radius: 8px;
   border: 1px solid #cbd5e1;
   font-size: 13.5px;
-  color: #0f172a;
+  color: var(--ink);
   background: #ffffff;
   transition: border-color 0.2s;
   width: 100%;
@@ -371,7 +371,7 @@
   left: 30px;
   right: 30px;
   height: 3px;
-  background: #e2e8f0;
+  background: var(--line);
   z-index: 1;
 }
 
@@ -396,7 +396,7 @@
   justify-content: center;
   font-size: 12px;
   font-weight: 700;
-  color: #64748b;
+  color: var(--muted);
   transition: all 0.2s;
 }
 
@@ -408,7 +408,7 @@
 
 .lr-step-node.active .lr-step-dot {
   background: #3b82f6;
-  border-color: #1d4ed8;
+  border-color: var(--accent);
   color: #ffffff;
   box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.25);
 }
@@ -433,7 +433,7 @@
   bottom: 6px;
   left: 9px;
   width: 2px;
-  background: #e2e8f0;
+  background: var(--line);
 }
 
 .lr-event-item {
@@ -454,7 +454,7 @@
 
 .lr-event-card {
   background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 14px 18px;
 }
@@ -474,7 +474,7 @@
 
 .lr-event-time {
   font-size: 12px;
-  color: #64748b;
+  color: var(--muted);
 }
 
 .lr-event-desc {

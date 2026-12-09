@@ -230,6 +230,15 @@ function UserModal({ initial, roles, divisions, sections, onSave, onClose, busy,
             </div>
           )}
 
+          {isAdmin && (form.roles || []).includes('super_admin') && !(initial?.roles || []).includes('super_admin') && (
+            <div style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--warning-light, #fdf4e3)', border: '1px solid var(--warning)', marginBottom: 14 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Confirm with your password to grant Super Admin</label>
+              <input type="password" autoComplete="current-password" required value={form.confirmPassword || ''} onChange={e => set('confirmPassword', e.target.value)}
+                aria-label="Your password" style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--line)' }} />
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>Super Admin has full access to every module, location and setting.</div>
+            </div>
+          )}
+
           {/* actions */}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', paddingTop: 4 }}>
             <button type="button" onClick={onClose} style={{ padding: '8px 16px', borderRadius: 6, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 13 }}>Cancel</button>
@@ -248,7 +257,8 @@ function UserModal({ initial, roles, divisions, sections, onSave, onClose, busy,
 export default function Users() {
   const { user: me } = useAuth();
   const navigate = useNavigate();
-  const isAdmin = !!(me?.isSuperAdmin || (me?.roles || []).includes('domain_admin'));
+  // Role / location assignment is accepted by the API from the Administrator (super_admin) only.
+  const isAdmin = !!me?.isSuperAdmin;
 
   const [rows, setRows] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -310,6 +320,7 @@ export default function Users() {
           fullName: form.fullName, phone: form.phone, status: form.status,
           employeeId: form.employeeId || null,
           roles: form.roles, divisionIds: form.divisionIds, sectionIds: form.sectionIds,
+          ...(form.confirmPassword ? { confirmPassword: form.confirmPassword } : {}),
         };
         await api.patch(`/users/${editing.id}`, patch);
         if (form.password) await api.post(`/users/${editing.id}/reset-password`, { newPassword: form.password });
@@ -318,7 +329,8 @@ export default function Users() {
         await api.post('/users', {
           fullName: form.fullName, email: form.email, username: form.username,
           employeeId: form.employeeId || null, phone: form.phone, password: form.password,
-          roles: isAdmin ? form.roles : [], divisionIds: form.divisionIds || [], sectionIds: form.sectionIds || [],
+          roles: isAdmin ? form.roles : [], divisionIds: isAdmin ? form.divisionIds || [] : [], sectionIds: isAdmin ? form.sectionIds || [] : [],
+          ...(form.confirmPassword ? { confirmPassword: form.confirmPassword } : {}),
         });
         setSuccess(`User "${form.fullName}" created.`);
       }
@@ -331,8 +343,28 @@ export default function Users() {
     if (!window.confirm(`Deactivate account for "${u.full_name}"?`)) return;
     try {
       await api.patch(`/users/${u.id}`, { status: 'inactive' });
-      setSuccess(`"${u.full_name}" deactivated.`);
+      setSuccess(`"${u.full_name}" deactivated and signed out of all sessions.`);
       load();
+    } catch (e) { setError(errMessage(e)); }
+  }
+
+  async function activate(u) {
+    const noAccess = !(u.roles || []).length;
+    if (!window.confirm(noAccess
+      ? `"${u.full_name}" has no role yet, so they will be able to sign in but see nothing. Activate anyway?`
+      : `Activate account for "${u.full_name}"?`)) return;
+    try {
+      await api.patch(`/users/${u.id}`, { status: 'active' });
+      setSuccess(`"${u.full_name}" activated.`);
+      load();
+    } catch (e) { setError(errMessage(e)); }
+  }
+
+  async function revokeSessions(u) {
+    if (!window.confirm(`Sign "${u.full_name}" out of every device now?`)) return;
+    try {
+      const { data } = await api.post(`/users/${u.id}/revoke-sessions`);
+      setSuccess(`"${u.full_name}" signed out of ${data.sessionsRevoked} session(s).`);
     } catch (e) { setError(errMessage(e)); }
   }
 
@@ -480,9 +512,21 @@ export default function Users() {
                               🔑 Access
                             </button>
                             {u.status === 'active' && u.id !== me?.id && (
-                              <button onClick={() => deactivate(u)} title="Deactivate user"
-                                style={{ fontSize: 11, padding: '3px 9px', borderRadius: 5, border: '1px solid #fca5a5', background: '#fef2f2', cursor: 'pointer', color: '#b91c1c' }}>
-                                Deactivate
+                              <>
+                                <button onClick={() => revokeSessions(u)} title="Sign this user out of every device now"
+                                  style={{ fontSize: 11, padding: '3px 9px', borderRadius: 5, border: '1px solid var(--line)', background: '#fff', cursor: 'pointer', color: 'var(--ink)' }}>
+                                  Sign out everywhere
+                                </button>
+                                <button onClick={() => deactivate(u)} title="Deactivate user (signs them out immediately; history is kept)"
+                                  style={{ fontSize: 11, padding: '3px 9px', borderRadius: 5, border: '1px solid #fca5a5', background: '#fef2f2', cursor: 'pointer', color: '#b91c1c' }}>
+                                  Deactivate
+                                </button>
+                              </>
+                            )}
+                            {u.status !== 'active' && u.id !== me?.id && (
+                              <button onClick={() => activate(u)} title="Activate account (assign roles and locations first)"
+                                style={{ fontSize: 11, padding: '3px 9px', borderRadius: 5, border: '1px solid var(--ok)', background: 'var(--ok-light, #e8f5ef)', cursor: 'pointer', color: 'var(--ok)', fontWeight: 600 }}>
+                                Activate
                               </button>
                             )}
                           </>

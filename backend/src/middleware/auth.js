@@ -218,7 +218,7 @@ export async function authenticate(req, res, next) {
 
     req.user = user;
     req.sessionId = hashed; // Attach session hash for logout
-    req.requestId = req.headers['x-request-id'] || null;
+    req.requestId = req.requestId || null; // set by utils/requestContext.js
     next();
   } catch (e) {
     next(e);
@@ -245,6 +245,13 @@ export function requireAnyPermission(codes) {
     next(forbidden(`Missing any of permissions: ${codes.join(', ')}`));
   };
 }
+
+// Reference/master lists (departments, manufacturers, locations, product types,
+// collections) also feed dropdowns on PO, product and catalogue screens, so any
+// of these general read rights opens them. A signed-in account with none of
+// them (e.g. a fresh signup) gets 403 — default deny.
+export const REFERENCE_READ = ['masters.view', 'catalogue.view', 'products.view', 'po.view', 'po.create'];
+export const requireReferenceRead = (moduleView) => requireAnyPermission([moduleView, ...REFERENCE_READ].filter(Boolean));
 
 // RB-001: user may act only within divisions granted by authorization policy.
 export function scopeDivision(req, divisionId) {

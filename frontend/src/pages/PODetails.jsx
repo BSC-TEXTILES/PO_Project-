@@ -8,6 +8,8 @@ import Icon from '../components/Icon.jsx';
 import ShareMenu from '../components/ShareMenu.jsx';
 import { Money } from '../components/DataTable.jsx';
 import { PageSkeleton } from '../components/Skeletons.jsx';
+import { LiquidFill, LiquidBar, pctOf } from '../components/Fluid.jsx';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.js';
 
 // Universal attachment drawer for a PO — PDF, Excel, Word, images, video, any
 // format up to 200 MB. Anyone in the division can attach; uploader/approver/SA
@@ -171,6 +173,8 @@ export default function PODetails() {
     api.get(`/purchase-orders/${id}`).then((r) => setPo(r.data.data || null)).catch((e) => setError(errMessage(e)));
   }, [id]);
   useEffect(load, [load]);
+  // Approvals, receipts and shipment updates made elsewhere refresh this PO in place.
+  useLiveRefresh(['purchase_orders', 'approvals', 'receipts', 'lr_tracking'], load);
 
   async function doAction(action, withComments = false) {
     setBusy(true); setError('');
@@ -448,11 +452,18 @@ export default function PODetails() {
       </div>
 
       <div className="panel">
-        <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+        <div className="row" style={{ alignItems: 'center', marginBottom: 8, gap: 16, flexWrap: 'wrap' }}>
           <h3 style={{ margin: 0 }}>Products & Size Matrix ({(po.items || []).length})</h3>
-          <span className="muted right" style={{ fontSize: 12 }}>
-            Ordered: <strong>{totalOrderedQty}</strong> · Received: <strong>{totalReceivedQty}</strong> · Pending: <strong>{totalPendingQty}</strong>
-          </span>
+          <div className="right" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span className="muted" style={{ fontSize: 12, textAlign: 'right' }}>
+              Ordered: <strong>{totalOrderedQty}</strong> · Received: <strong>{totalReceivedQty}</strong> · Pending: <strong>{totalPendingQty}</strong>
+            </span>
+            {po.status !== 'draft' && totalOrderedQty > 0 && (
+              <LiquidFill size={84} value={pctOf(totalReceivedQty, totalOrderedQty)}
+                tone={totalReceivedQty >= totalOrderedQty ? 'ok' : 'accent'}
+                label="Goods received" title={`${totalReceivedQty} of ${totalOrderedQty} units accepted on posted receipts`} />
+            )}
+          </div>
         </div>
         <div style={{ overflowX: 'auto' }}>
           <table className="grid">
@@ -514,7 +525,15 @@ export default function PODetails() {
                       </td>
                       <td className="mono" style={{ maxWidth: 220, fontSize: 12 }}>{qtyDisplay(it.quantities)}</td>
                       <td className="num"><strong>{it.total_quantity}</strong></td>
-                      <td className="num">{it.accepted_qty || 0}</td>
+                      <td className="num">
+                        {it.accepted_qty || 0}
+                        {Number(it.total_quantity) > 0 && po.status !== 'draft' && (
+                          <div style={{ width: 72, marginLeft: 'auto', marginTop: 4 }}>
+                            <LiquidBar height={5} showValue={false} value={pctOf(it.accepted_qty, it.total_quantity)}
+                              tone={Number(it.accepted_qty) >= Number(it.total_quantity) ? 'ok' : 'accent'} label="Line received" />
+                          </div>
+                        )}
+                      </td>
                       <td className="num">{pending}</td>
                       <td className="num">
                         <Money value={it.final_value_per_unit || it.purchase_price} />

@@ -51,7 +51,7 @@ export default function SignUpPage() {
     }
   }
 
-  if (created) return <main className="registration-complete"><section className="card"><h1>Account created</h1><p>Your account has been created. Your administrator can assign the roles and access you need.</p><Link className="btn primary" to="/login">Continue to sign in</Link></section></main>;
+  if (created) return <main className="registration-complete"><section className="card"><h1>Account created</h1><p>Your account has been created and is waiting for activation. You can sign in once an administrator has activated it and assigned your access.</p><Link className="btn primary" to="/login">Back to sign in</Link></section></main>;
 
   return (
     <div className="login-page signup-page">

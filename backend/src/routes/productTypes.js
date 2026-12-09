@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query, pool, newId } from '../config/db.js';
-import { authenticate, requireAnyPermission } from '../middleware/auth.js';
+import { authenticate, requireAnyPermission, requireReferenceRead } from '../middleware/auth.js';
 import { badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 
@@ -9,7 +9,7 @@ r.use(authenticate);
 const MANAGE_TYPES = requireAnyPermission(['masters.manage', 'product_types.manage']);
 
 // List product types with optional filters
-r.get('/', ah(async (req, res) => {
+r.get('/', requireReferenceRead('product_types.view'), ah(async (req, res) => {
   const { page = 1, limit = 50, search = '', sectionId = '', categoryId = '', subcategoryId = '', status = '' } = req.query;
   const offset = (Math.max(1, Number(page)) - 1) * Number(limit);
   const params = [];
@@ -34,7 +34,7 @@ r.get('/', ah(async (req, res) => {
 }));
 
 // Get single product type
-r.get('/:id', ah(async (req, res) => {
+r.get('/:id', requireReferenceRead('product_types.view'), ah(async (req, res) => {
   const { rows } = await query(
     `SELECT pt.*, s.name AS section_name, c.name AS category_name, sc.name AS subcategory_name
      FROM product_types pt

@@ -24,6 +24,10 @@
 ### 2.1 A01: Broken Access Control
 - Every route handler in `backend/src/routes/` is protected by `requireAuth` and explicit `requirePermission('domain.action')`.
 - Direct Object Reference (IDOR) attacks are mitigated by verifying that the requesting user's division/location matches the requested entity's location.
+- **Default deny is tested**: `npm run test:zero-access` signs in an account with no roles/locations/overrides and calls every GET route; only self-service routes may return data. `npm run test:rbac` covers signup activation, deactivation, revocation, self-modification, Super Admin confirmation and delegated-manager escalation (run both against a throwaway DB).
+- **Permissions are live**: `authenticate()` reloads roles, overrides, role status and account status from MySQL on every request, so revocations, inactive roles and deactivations apply on the next API call; the frontend re-reads `/auth/me` on `users`/`roles` change events and on tab focus.
+- **No self-escalation**: nobody changes their own roles, locations, sections, status or overrides; delegated `roles.manage` holders cannot grant permissions they lack or edit a role they hold; granting `super_admin` requires the acting admin's password; the last active Super Admin cannot be demoted or deactivated.
+- **Known residual risk — uploaded files**: `/uploads/*` is served as static files without a session check. File names carry ~40–48 random bits, but a URL once obtained keeps working, including after the user is deactivated. Planned fix: short-lived signed URLs (or session-checked streaming) for PO attachments and logistics documents.
 
 ### 2.2 A02: Cryptographic Failures
 - Passwords are never stored in plaintext or weak hashes (MD5/SHA1). Bcrypt with a work factor of 10 is enforced.

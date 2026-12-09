@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import api, { setTokenGetter } from './api.js';
+import { useLiveRefresh } from './hooks/useLiveRefresh.js';
 
 // Cart context — pending purchase orders placed by ANY role (admin, supervisor,
 // purchase executive). Shown in the top-navigation cart icon; reviewed and
@@ -120,6 +121,27 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     fetchRbac();
   }, [fetchRbac]);
+
+  // Live permission sync: when an administrator changes any user or role, every
+  // open session re-reads its own /auth/me (the event names no user and carries
+  // no data), so menus and actions follow the new permissions without a reload.
+  // A revoked / deactivated session answers 401 and is signed out here.
+  const recheckRbac = useCallback(async () => {
+    if (!getStoredToken()) return;
+    try {
+      const { data } = await api.get('/auth/me');
+      setRbacUser(data.user);
+    } catch (error) {
+      if (error.response?.status === 401) { setStoredToken(null); setRbacUser(null); }
+    }
+  }, []);
+  useLiveRefresh(['users', 'roles'], recheckRbac, { debounceMs: 400 });
+  useEffect(() => {
+    const onFocus = () => { if (!document.hidden) recheckRbac(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus); };
+  }, [recheckRbac]);
 
   // Login: called from Login.jsx after successful POST /api/auth/login
   function login(token, user) {

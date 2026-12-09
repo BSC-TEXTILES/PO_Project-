@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { query, withTransaction, pool, newId, nextNumber } from '../config/db.js';
-import { authenticate, requirePermission, requireAnyPermission } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireAnyPermission, requireReferenceRead } from '../middleware/auth.js';
 import { ApiError, badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 import { computeProductProfit } from '../utils/pricing.js';
@@ -89,7 +89,7 @@ r.patch('/divisions/:id', MANAGE, ah(async (req, res) => {
 }));
 
 // ---------- DEPARTMENTS (§7) ----------
-r.get('/departments', ah(async (req, res) => {
+r.get('/departments', requireReferenceRead('masters.view'), ah(async (req, res) => {
 
   const { rows } = await query(
     `SELECT * FROM departments WHERE status <> 'archived' ORDER BY is_global DESC, code`);

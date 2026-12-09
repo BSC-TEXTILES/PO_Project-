@@ -1,0 +1,52 @@
+/* Fluid progress visuals — see components/Fluid.jsx */
+.lf { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.lf-svg { display: block; overflow: visible; }
+.lf-bowl { fill: var(--accent-light); }
+.lf-rim { fill: none; stroke-width: 1.5; opacity: .35; }
+.lf-level { transition: transform 1.2s var(--ease-fluid, cubic-bezier(.22,.9,.3,1)); will-change: transform; }
+.lf-wave { transform-box: view-box; }
+.lf-wave.front { opacity: .9; animation: lf-drift 6s linear infinite; }
+.lf-wave.back { opacity: .35; animation: lf-drift 9s linear infinite reverse; animation-delay: -4s; }
+@keyframes lf-drift { from { transform: translateX(0); } to { transform: translateX(-100px); } }
+.lf-num { font-size: 19px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.02em; transition: fill .4s ease; }
+.lf-num.on-liquid { fill: #fff; }
+.lf-label { font-size: .8rem; font-weight: 600; color: var(--ink); line-height: 1.25; }
+.lf-detail { font-size: .72rem; color: var(--muted); line-height: 1.3; }
+
+.lb { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lb-track { position: relative; flex: 1; min-width: 40px; border-radius: 999px; background: var(--accent-light); overflow: hidden; }
+.lb-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; transition: width 1s var(--ease-fluid, cubic-bezier(.22,.9,.3,1)); overflow: hidden; }
+/* a soft moving highlight — reads as liquid, carries no data */
+.lb-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.35) 45%, transparent 70%); background-size: 200% 100%; animation: lb-sheen 3.2s linear infinite; }
+.lb-fill.full::after { animation: none; }
+@keyframes lb-sheen { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.lb-val { font-size: .75rem; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 36px; text-align: right; }
+
+.anum { font-variant-numeric: tabular-nums; }
+
+.fluid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; justify-items: center; align-items: start; }
+.fluid-row > a, .fluid-row > button { text-decoration: none; color: inherit; background: none; border: 0; padding: 8px; border-radius: 12px; cursor: pointer; transition: background .15s ease; }
+.fluid-row > a:hover, .fluid-row > button:hover { background: var(--bg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .lf-level, .lb-fill { transition: none !important; }
+  .lf-wave, .lb-fill::after { animation: none !important; }
+}
+
+/* Dashboard pieces that use the fluid components */
+.ent-kpi-grid.kpi-8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .ent-kpi-grid.kpi-8 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ent-kpi-card.kpi-live { transition: border-color .15s ease, box-shadow .2s ease, transform .2s var(--ease-fluid, ease); }
+.ent-kpi-card.kpi-live:hover { transform: translateY(-2px); }
+.ent-kpi-card.kpi-live:active { transform: translateY(0); }
+.lr-mini-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.lr-mini-grid .ent-kpi-card { padding: 12px 14px; }
+.lr-mini-grid .ent-kpi-val { font-size: 1.35rem; }
+.pipeline-list { display: flex; flex-direction: column; gap: 4px; }
+.pipeline-row { display: grid; grid-template-columns: 130px 1fr 48px; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 8px; text-decoration: none; color: inherit; transition: background .15s ease; }
+.pipeline-row:hover { background: var(--bg); }
+.pipeline-label { font-size: .8125rem; color: var(--ink); font-weight: 500; }
+.pipeline-count { font-size: .8125rem; font-weight: 700; text-align: right; color: var(--ink); }
+.empty-inline { padding: 18px 4px; color: var(--muted); font-size: .8125rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) { .ent-kpi-card.kpi-live:hover { transform: none; } }

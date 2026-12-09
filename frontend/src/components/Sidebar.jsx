@@ -18,7 +18,7 @@ const SECTIONS = [
       { to: '/purchase-orders', label: 'Purchase Orders', icon: 'po', permission: 'po.view' },
       { to: '/purchase-orders/new', label: 'Create Purchase Order', icon: 'plus', permission: 'po.create' },
       { to: '/calendar', label: 'PO Calendar', icon: 'calendar', permission: 'calendar.view' },
-      { to: '/approvals', label: 'Approvals', icon: 'approvals', permission: 'approvals.view' },
+      { to: '/approvals', label: 'Approval Queue', icon: 'approvals', permission: 'approvals.view' },
       { to: '/receipts', label: 'GRN Receiving', icon: 'receipts', permission: 'receipt.view' },
       { to: '/suppliers', label: 'Suppliers', icon: 'building', permission: 'masters.view' },
     ],
@@ -26,8 +26,8 @@ const SECTIONS = [
   {
     label: 'Logistics',
     items: [
-      { to: '/lr-tracking', label: 'Logistics Dashboard', icon: 'dashboard', permission: 'lr.view', end: true },
       { to: '/lr-tracking/all', label: 'LR Tracking', icon: 'truck', permission: 'lr.view' },
+      { to: '/lr-tracking', label: 'Logistics Dashboard', icon: 'dashboard', permission: 'lr.view', end: true },
       { to: '/lr-tracking/scan', label: 'Upload LR Document', icon: 'plus', permission: 'lr.manage' },
       { to: '/lr-tracking/in-transit', label: 'Track Shipments', icon: 'location', permission: 'lr.view' },
       { to: '/lr-tracking/goods-received', label: 'Goods Received', icon: 'receipts', permission: 'lr.view' },
@@ -61,7 +61,7 @@ const SECTIONS = [
     ],
   },
   {
-    label: 'Reports',
+    label: 'Reports and Analytics',
     items: [
       { to: '/reports', label: 'Purchase Reports', icon: 'reports', permission: 'reports.view', hiddenRoles: ['purchase_executive'] },
       { to: '/dealers', label: 'Supplier Reports', icon: 'building', permission: 'dealers.view' },
@@ -165,7 +165,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
   const departmentGroups = isSupervisor
     ? dynamicGroups.filter((g) => g.key === 'men')
     : dynamicGroups;
-  const sectionOrder = ['Overview', 'Procurement', 'Logistics', 'Product Management', 'Operations', 'Reports', 'Administration'];
+  const sectionOrder = ['Overview', 'Procurement', 'Logistics', 'Product Management', 'Operations', 'Reports and Analytics', 'Administration'];
   const orderedSections = [...SECTIONS].sort((a, b) => sectionOrder.indexOf(a.label) - sectionOrder.indexOf(b.label));
   const navSections = isSupervisor
     ? orderedSections.filter((s) => ['Overview', 'Procurement', 'Product Management'].includes(s.label))

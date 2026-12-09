@@ -32,12 +32,15 @@ import lrRoutes from './routes/lrTracking.js';
 import logisticsRoutes from './routes/logistics.js';
 import dashboardRoutes from './routes/dashboard.js';
 import { liveChangeMiddleware } from './utils/liveChanges.js';
+import { requestContext } from './utils/requestContext.js';
 
 selfTest(); // RB-017 guard: engine must reproduce FRS §13.3 exactly at boot
 
 const app = express();
 // Render / Vercel sit behind a reverse proxy — required for correct client IPs.
 app.set('trust proxy', 1);
+// Request id first, so every log line and audit row of this request carries it.
+app.use(requestContext);
 
 // ─── SECURITY LAYER 1: Helmet (HTTP security headers) ─────────────────────
 app.use(helmetMiddleware);

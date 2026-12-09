@@ -1,5 +1,6 @@
 import Modal from '../components/Modal.jsx';
 import { useEffect, useState, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import api, { errMessage } from '../api.js';
 import { useAuth } from '../auth.jsx';
 
@@ -81,6 +82,7 @@ export default function Roles() {
   const [msg, setMsg] = useState({ type: '', text: '' });
   const [busy, setBusy] = useState(false);
   const [permBusy, setPermBusy] = useState(false);
+  const [summary, setSummary] = useState(null);
 
   const [showCreate, setShowCreate] = useState(false);
   const [editingRole, setEditingRole] = useState(null);
@@ -90,6 +92,7 @@ export default function Roles() {
   const load = () => {
     api.get('/roles').then(r => setRoles(r.data.data || [])).catch(e => setMsg({ type: 'error', text: errMessage(e) }));
     api.get('/roles/meta/permissions').then(r => setAllPerms(r.data.data || [])).catch(() => {});
+    api.get('/roles/meta/summary').then(r => setSummary(r.data.data || null)).catch(() => {});
   };
   useEffect(load, []);
 
@@ -218,6 +221,32 @@ export default function Roles() {
           </button>
         )}
       </div>
+
+      {/* Access overview — live counts from the database */}
+      {summary && (
+        <div className="ent-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', marginBottom: 16 }}>
+          {[
+            ['Total users', summary.total_users, '/users', ''],
+            ['Active users', summary.active_users, '/users', 'ok'],
+            ['Inactive users', summary.inactive_users, '/users', ''],
+            ['Awaiting activation', summary.awaiting_activation, '/users', summary.awaiting_activation ? 'warn' : ''],
+            ['Active, no role', summary.active_without_role, '/users', summary.active_without_role ? 'warn' : ''],
+            ['With denied permissions', summary.users_with_denies, '/users', ''],
+            ['Roles', summary.total_roles, null, 'info'],
+            ['Custom roles', summary.custom_roles, null, ''],
+          ].map(([label, v, to, tone]) => {
+            const body = (
+              <>
+                <div className="ent-kpi-label">{label}</div>
+                <div className="ent-kpi-val">{Number(v || 0).toLocaleString('en-IN')}</div>
+              </>
+            );
+            return to
+              ? <Link key={label} to={to} className={`ent-kpi-card ${tone}`}>{body}</Link>
+              : <div key={label} className={`ent-kpi-card ${tone}`}>{body}</div>;
+          })}
+        </div>
+      )}
 
       {/* Alert */}
       {msg.text && <Alert type={msg.type} onClose={() => setMsg({ type: '', text: '' })}>{msg.text}</Alert>}

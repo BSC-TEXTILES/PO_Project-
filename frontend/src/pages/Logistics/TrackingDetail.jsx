@@ -7,6 +7,7 @@ import {
   statusLabel, docTypeLabel, fmtDate, fmtDateTime, fmtMoney, fmtNum, errMsg,
 } from './logistics.js';
 import { StatusBadge, LocationPill } from './LogisticsUI.jsx';
+import { LiquidBar } from '../../components/Fluid.jsx';
 
 const SOURCE_LABEL = {
   manual_update: 'Manual update', transporter_api: 'Transporter API', webhook: 'Transporter webhook',
@@ -24,11 +25,21 @@ function Timeline({ status, events }) {
   TIMELINE_STEPS.forEach((code, i) => { if (stepOf(code) <= cur) idx = i; });
   const finished = ['goods_received', 'completed'].includes(status);
   const when = (code) => {
-    const alias = { in_transit: ['in_transit', 'picked_up', 'at_transit_hub'], goods_received: ['goods_received', 'partially_received', 'completed'] }[code] || [code];
+    const alias = { in_transit: ['in_transit', 'at_transit_hub'], goods_received: ['goods_received', 'partially_received', 'completed'] }[code] || [code];
     const hits = events.filter((e) => alias.includes(e.status_code));
     return hits.length ? hits[hits.length - 1].event_time : null;
   };
+  // Stage progress = position on the main line, derived only from the recorded status.
+  const stagePct = finished ? 100 : (idx / (TIMELINE_STEPS.length - 1)) * 100;
   return (
+    <>
+    <div className="lg-stage-meter">
+      <span className="lg-stage-text">
+        {finished ? 'All stages complete' : `Stage ${idx + 1} of ${TIMELINE_STEPS.length}`}
+        {exception ? ` · ${statusLabel(exception)}` : ''}
+      </span>
+      <LiquidBar value={stagePct} tone={exception ? 'danger' : finished ? 'ok' : 'accent'} label="Shipment stage progress" />
+    </div>
     <div className="lg-steps" aria-label="Shipment progress">
       {TIMELINE_STEPS.map((code, i) => {
         const state = i < idx || (i === idx && finished) ? 'done' : i === idx ? 'current' : 'pending';
@@ -44,6 +55,7 @@ function Timeline({ status, events }) {
       })}
       {exception && <div className="lg-step-exception">⚠ {statusLabel(exception)}</div>}
     </div>
+    </>
   );
 }
 

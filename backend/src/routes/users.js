@@ -46,6 +46,71 @@ async function ensureNotLastSuperAdmin(client, targetUserId, nextRoles, nextStat
   }
 }
 
+// End every open session of a user (deactivation, password reset, manual revoke).
+// authenticate() checks user_sessions on every request, so this takes effect on
+// the user's very next API call in every tab and device.
+async function revokeSessions(client, userId, reason) {
+  const { rows: [r] } = await client.query(
+    `SELECT count(*) AS n FROM user_sessions WHERE user_id = $1 AND logout_at IS NULL`, [userId]);
+  await client.query(
+    `UPDATE user_sessions SET logout_at = UTC_TIMESTAMP(6), ended_reason = $2
+      WHERE user_id = $1 AND logout_at IS NULL`, [userId, reason]);
+  return Number(r?.n || 0);
+}
+
+// Nobody changes their own roles, locations, collections, overrides or account
+// status — another administrator must. Prevents self-escalation and self-lockout.
+function forbidSelf(req, id, what) {
+  if (String(id) === String(req.user.id)) {
+    throw forbidden(`You cannot change your own ${what}. Ask another administrator.`);
+  }
+}
+
+const STATUSES = ['active', 'inactive', 'archived'];
+
+// Validate client-submitted role codes / division ids / section ids against the
+// database instead of trusting them (unknown values used to be silently dropped
+// or fail as raw FK errors).
+async function validateAssignments(client, { roles, divisionIds, sectionIds, status }) {
+  if (status !== undefined && status !== null && !STATUSES.includes(status)) throw badRequest(`status must be one of ${STATUSES.join(', ')}`);
+  const check = async (list, sql, label) => {
+    if (list === undefined || list === null) return;
+    if (!Array.isArray(list)) throw badRequest(`${label} must be an array`);
+    const uniq = [...new Set(list.map(String))];
+    if (!uniq.length) return;
+    const { rows } = await client.query(sql, [uniq]);
+    const found = new Set(rows.map((x) => String(x.k)));
+    const missing = uniq.filter((v) => !found.has(v));
+    if (missing.length) throw badRequest(`Unknown ${label}: ${missing.join(', ')}`);
+  };
+  await check(roles, `SELECT code AS k FROM roles WHERE code IN ($1)`, 'role(s)');
+  await check(divisionIds, `SELECT id AS k FROM divisions WHERE id IN ($1)`, 'location(s)');
+  await check(sectionIds, `SELECT id AS k FROM sections WHERE id IN ($1)`, 'section(s)');
+}
+
+// Granting Super Admin is the most sensitive change in the system: the acting
+// administrator must re-enter their own password (body.confirmPassword).
+async function verifyIfGrantingSuperAdmin(client, req, targetId, nextRoles) {
+  if (!Array.isArray(nextRoles) || !nextRoles.includes('super_admin')) return false;
+  if (targetId) {
+    const { rows: [cur] } = await client.query(
+      `SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles ro ON ro.id = ur.role_id
+                      WHERE ur.user_id = $1 AND ro.code = 'super_admin') AS has`, [targetId]);
+    if (cur && Number(cur.has)) return false; // already Super Admin — not a new grant
+  }
+  const pw = req.body?.confirmPassword;
+  if (!pw) throw forbidden('Granting Super Admin requires your password (confirmPassword).');
+  const { rows: [me] } = await client.query(`SELECT password_hash FROM users WHERE id = $1`, [req.user.id]);
+  if (!me || !(await bcrypt.compare(String(pw), me.password_hash))) {
+    await logAudit(pool, {
+      userId: req.user.id, role: req.user.roles.join(','), actionType: 'grant_super_admin_denied',
+      entityType: 'user', entityId: targetId || 'new', reason: 'password confirmation failed',
+    }).catch(() => {});
+    throw forbidden('Password confirmation failed — Super Admin was not granted.');
+  }
+  return true;
+}
+
 // ---------- SELF-SERVICE (any signed-in user) ----------
 r.get('/me', ah(async (req, res) => {
   res.json({ data: req.user });
@@ -175,6 +240,9 @@ r.post('/', rateLimit(20, 60 * 1000), validate({ body: createUserSchema }), ah(a
     }
   }
 
+  await validateAssignments({ query }, { roles, divisionIds, sectionIds: [...sections, ...sectionIds], status });
+  await verifyIfGrantingSuperAdmin({ query }, req, null, roles);
+
   const user = await withTransaction(async (client) => {
     const hash = await bcrypt.hash(password, 10);
     const newUserId = newId();
@@ -220,6 +288,24 @@ r.patch('/:id', ah(async (req, res) => {
   const { fullName, employeeId, phone, designation, status, forcePasswordReset, roles, divisionIds, sectionIds } = req.body || {};
   const before = (await query(`SELECT full_name, employee_id, phone, designation, status, force_password_reset FROM users WHERE id=$1`, [id])).rows[0];
   if (!before) throw notFoundError('User');
+  if (String(id) === String(req.user.id)) {
+    // The edit form always sends the full set; only an actual change counts.
+    const same = (a, b) => a === undefined || a === null
+      || (new Set(a.map(String)).size === new Set(b.map(String)).size && a.every((x) => b.map(String).includes(String(x))));
+    const cur = {
+      roles: (await query(`SELECT ro.code FROM user_roles ur JOIN roles ro ON ro.id = ur.role_id WHERE ur.user_id=$1`, [id])).rows.map((x) => x.code),
+      divisionIds: (await query(`SELECT division_id FROM user_divisions WHERE user_id=$1`, [id])).rows.map((x) => x.division_id),
+      sectionIds: (await query(`SELECT section_id FROM user_sections WHERE user_id=$1`, [id])).rows.map((x) => x.section_id),
+    };
+    if (!Array.isArray(roles ?? []) || !Array.isArray(divisionIds ?? []) || !Array.isArray(sectionIds ?? [])
+      || !same(roles, cur.roles) || !same(divisionIds, cur.divisionIds) || !same(sectionIds, cur.sectionIds)
+      || (status && status !== before.status)) {
+      forbidSelf(req, id, 'roles, locations, sections or account status');
+    }
+  }
+  await validateAssignments({ query }, { roles, divisionIds, sectionIds, status });
+  await verifyIfGrantingSuperAdmin({ query }, req, id, roles);
+  const deactivating = status && status !== 'active' && before.status === 'active';
 
   const trimmedEmpId = employeeId === undefined ? undefined : (employeeId ? String(employeeId).trim() : null);
   if (trimmedEmpId) {
@@ -260,9 +346,11 @@ r.patch('/:id', ah(async (req, res) => {
         await client.query(`INSERT INTO user_sections (user_id, section_id) VALUES ($1,$2) ON DUPLICATE KEY UPDATE user_id = user_id`, [id, s]);
       }
     }
+    // Deactivation: end all sessions now; history (POs, audit, sessions) is kept.
+    const revoked = deactivating ? await revokeSessions(client, id, `account ${status} by administrator`) : 0;
     await logAudit(client, {
-      userId: req.user.id, role: req.user.roles.join(','), actionType: 'edit', entityType: 'user', entityId: id,
-      beforeValue: before, afterValue: { ...rows[0], roles, divisionIds, sectionIds },
+      userId: req.user.id, role: req.user.roles.join(','), actionType: deactivating ? 'deactivate' : 'edit', entityType: 'user', entityId: id,
+      beforeValue: before, afterValue: { ...rows[0], roles, divisionIds, sectionIds, sessionsRevoked: revoked },
     });
   });
   res.json({ ok: true });
@@ -276,6 +364,15 @@ r.put('/:id/access', ah(async (req, res) => {
 
   const target = (await query(`SELECT id, username, full_name, status FROM users WHERE id=$1`, [id])).rows[0];
   if (!target) throw notFoundError('User');
+  forbidSelf(req, id, 'access');
+  await validateAssignments({ query }, { roles, divisionIds, sectionIds });
+  await verifyIfGrantingSuperAdmin({ query }, req, id, roles);
+  if (permissionOverrides !== undefined && !Array.isArray(permissionOverrides)) throw badRequest('permissionOverrides must be an array');
+  const overrideIds = [...new Set((permissionOverrides || []).map((o) => o?.permissionId).filter(Boolean).map(String))];
+  if (overrideIds.length) {
+    const { rows: known } = await query(`SELECT id FROM permissions WHERE id IN ($1)`, [overrideIds]);
+    if (known.length !== overrideIds.length) throw badRequest('Unknown permission in permissionOverrides');
+  }
 
   const beforeAccess = {
     roles: (await query(`SELECT ro.code FROM user_roles ur JOIN roles ro ON ro.id = ur.role_id WHERE ur.user_id=$1`, [id])).rows.map((x) => x.code),
@@ -336,6 +433,7 @@ r.put('/:id/access', ah(async (req, res) => {
 r.post('/:id/access/reset', ah(async (req, res) => {
   if (!req.user.isSuperAdmin) throw forbidden('Only the Administrator can reset user permissions');
   const { id } = req.params;
+  forbidSelf(req, id, 'permission overrides');
   await withTransaction(async (client) => {
     const before = (await client.query(
       `SELECT p.code, up.effect FROM user_permissions up JOIN permissions p ON p.id = up.permission_id WHERE up.user_id=$1`, [id])).rows;
@@ -351,15 +449,72 @@ r.post('/:id/access/reset', ah(async (req, res) => {
 // POST /api/users/:id/reset-password — admin reset
 r.post('/:id/reset-password', rateLimit(5, 60 * 1000), validate({ body: resetPasswordSchema }), ah(async (req, res) => {
   if (!req.user.isSuperAdmin) throw forbidden('Only the Administrator can reset passwords');
+  // Your own password goes through Profile → Change password (OTP-verified).
+  forbidSelf(req, req.params.id, 'password here — use Profile → Change password');
   const { newPassword } = req.body || {};
+  const { rows: [target] } = await query(`SELECT id FROM users WHERE id = $1`, [req.params.id]);
+  if (!target) throw notFoundError('User');
   const hash = await bcrypt.hash(newPassword, 10);
+  let revoked = 0;
   await withTransaction(async (client) => {
-    await client.query(`UPDATE users SET password_hash=$1, force_password_reset=true WHERE id=$2`, [hash, req.params.id]);
+    await client.query(`UPDATE users SET password_hash=$1, force_password_reset=true, failed_attempts=0, locked_until=NULL WHERE id=$2`, [hash, req.params.id]);
+    // Anyone holding the old credentials' sessions is signed out.
+    revoked = await revokeSessions(client, req.params.id, 'password reset by administrator');
     await logAudit(client, {
       userId: req.user.id, role: req.user.roles.join(','), actionType: 'password_reset', entityType: 'user', entityId: req.params.id,
+      afterValue: { sessionsRevoked: revoked, forcePasswordReset: true },
     });
   });
-  res.json({ ok: true });
+  res.json({ ok: true, sessionsRevoked: revoked });
+}));
+
+// POST /api/users/:id/revoke-sessions — sign the user out everywhere now
+r.post('/:id/revoke-sessions', ah(async (req, res) => {
+  if (!req.user.isSuperAdmin) throw forbidden('Only the Administrator can revoke sessions');
+  forbidSelf(req, req.params.id, 'sessions here — use Sign out');
+  const { rows: [target] } = await query(`SELECT id FROM users WHERE id = $1`, [req.params.id]);
+  if (!target) throw notFoundError('User');
+  let revoked = 0;
+  await withTransaction(async (client) => {
+    revoked = await revokeSessions(client, req.params.id, 'revoked by administrator');
+    await logAudit(client, {
+      userId: req.user.id, role: req.user.roles.join(','), actionType: 'sessions_revoked', entityType: 'user', entityId: req.params.id,
+      afterValue: { sessionsRevoked: revoked },
+    });
+  });
+  res.json({ ok: true, sessionsRevoked: revoked });
+}));
+
+// GET /api/users/:id/sessions — current sessions (one row per browser tab; a
+// new sign-in in the same tab replaces its row) plus the full sign-in history,
+// which lives in the append-only audit log.
+r.get('/:id/sessions', ah(async (req, res) => {
+  const { rows } = await query(
+    `SELECT id, login_at, logout_at, last_seen_at, ended_reason, ip_address, browser, os, device_type
+       FROM user_sessions WHERE user_id = $1 ORDER BY login_at DESC LIMIT 50`, [req.params.id]);
+  const { rows: history } = await query(
+    `SELECT occurred_at, action_type, after_value, request_id
+       FROM audit_logs
+      WHERE user_id = $1 AND action_type IN ('login', 'logout', 'mfa_login')
+      ORDER BY occurred_at DESC LIMIT 100`, [req.params.id]);
+  const { rows: revocations } = await query(
+    `SELECT al.occurred_at, al.action_type, al.after_value, COALESCE(u.full_name, 'System') AS actor
+       FROM audit_logs al LEFT JOIN users u ON u.id = al.user_id
+      WHERE al.entity_type = 'user' AND al.entity_id = $1
+        AND al.action_type IN ('sessions_revoked', 'password_reset', 'deactivate')
+      ORDER BY al.occurred_at DESC LIMIT 50`, [req.params.id]);
+  res.json({ data: rows.map((s) => ({ ...s, active: !s.logout_at })), history, revocations });
+}));
+
+// GET /api/users/:id/history — account & permission change history (audit trail)
+r.get('/:id/history', ah(async (req, res) => {
+  const { rows } = await query(
+    `SELECT al.occurred_at, al.action_type, al.before_value, al.after_value, al.reason, al.request_id,
+            COALESCE(u.full_name, 'System') AS actor
+       FROM audit_logs al LEFT JOIN users u ON u.id = al.user_id
+      WHERE al.entity_type = 'user' AND al.entity_id = $1
+      ORDER BY al.occurred_at DESC LIMIT 100`, [req.params.id]);
+  res.json({ data: rows });
 }));
 
 export default r;

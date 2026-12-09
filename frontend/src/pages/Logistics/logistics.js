@@ -38,7 +38,7 @@ export const statusLabel = (s) => STATUS[s]?.label || String(s || '').replace(/_
 
 // Main line shown in the visual timeline.
 export const TIMELINE_STEPS = [
-  'lr_created', 'dispatched', 'in_transit', 'reached_destination_city', 'out_for_delivery', 'delivered', 'goods_received',
+  'lr_created', 'dispatched', 'picked_up', 'in_transit', 'reached_destination_city', 'out_for_delivery', 'delivered', 'goods_received',
 ];
 export const TERMINAL = ['completed', 'returned_to_supplier', 'cancelled'];
 // Statuses a user may pick by hand (receipt statuses come from Goods Received).

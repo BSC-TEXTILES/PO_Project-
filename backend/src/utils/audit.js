@@ -2,6 +2,7 @@
 // audit_logs is append-only (UPDATE/DELETE blocked by DB trigger in schema.sql).
 
 import crypto from 'node:crypto';
+import { currentRequestId } from './requestContext.js';
 
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +41,6 @@ export async function logAudit(client, opts) {
     [userId, role, divisionId, sectionId, actionType, entityType, safeEntityId,
      beforeValue ? JSON.stringify(beforeValue) : null,
      afterValue ? JSON.stringify(afterValue) : null,
-     reason, requestId]
+     reason, requestId || currentRequestId()]
   );
 }

@@ -138,20 +138,22 @@ async function main() {
       'pricing.manage', 'videos.manage', 'import.manage', 'reports.export',
       'po.create', 'po.edit', 'po.submit', 'po.amend', 'po.issue', 'po.close', 'po.cancel',
       'po.commercial.override', 'approvals.view', 'approvals.act',
-      'receipt.view', 'receipt.create', 'audit.view', 'lr.manage', 'dashboard.customize'],
+      'receipt.view', 'receipt.create', 'audit.view', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize'],
     purchase_manager: [...VIEW_PERMS, 'products.create', 'products.edit', 'reports.export',
       'po.create', 'po.edit', 'po.submit', 'po.amend', 'po.issue', 'po.close', 'po.cancel',
       'po.commercial.override', 'approvals.view', 'approvals.act', 'lr.manage', 'dashboard.customize'],
     purchase_executive: [...VIEW_PERMS, 'products.create',
       'po.create', 'po.edit', 'po.submit', 'lr.manage', 'dashboard.customize'],
     approver: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'dashboard.customize'],
-    receiving_user: [...VIEW_PERMS, 'receipt.view', 'receipt.create', 'lr.manage', 'dashboard.customize'],
+    // lr.confirm_delivery mirrors migration 011, whose grant finds no roles on a fresh
+    // install (migrations run before this seed creates them).
+    receiving_user: [...VIEW_PERMS, 'receipt.view', 'receipt.create', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize'],
     product_team: [...VIEW_PERMS, 'products.create', 'products.edit', 'brands.manage',
       'categories.manage', 'product_types.manage', 'colors.manage', 'sizes.manage',
       'manufacturers.manage', 'collections.manage', 'import.manage', 'reports.export',
       'dashboard.customize'],
     operations_team: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'receipt.view',
-      'receipt.create', 'pricing.manage', 'reports.export', 'lr.manage', 'dashboard.customize'],
+      'receipt.create', 'pricing.manage', 'reports.export', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize'],
     viewer: [...VIEW_PERMS],
     // Division Supervisor: strictly read-only, section-scoped (Men's section only
     // in the demo seed). Can browse the catalogue (read-only) and view PO

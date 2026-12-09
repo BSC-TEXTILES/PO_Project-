@@ -5,6 +5,7 @@ import { authenticate, requirePermission } from '../middleware/auth.js';
 import { badRequest, ah } from '../utils/httpError.js';
 import { renderReportPDF } from '../utils/pdfExport.js';
 import { LR_STORE_ALIASES, effectiveDivisionIds, poScope } from '../utils/scope.js';
+import { groupSql, getSettings } from '../utils/logistics.js';
 
 // Dashboards, reporting and analytics — FRS §16, RB-018 (no cross-division leakage).
 const r = Router();
@@ -126,26 +127,37 @@ r.get('/dashboard', ah(async (req, res) => {
   // Real LR Tracking summary & pending tasks (scoped by location when filtered)
   let lrSummary = { total: 0, in_transit: 0, delivered: 0, delayed_count: 0, exceptions: 0, pending_receipt: 0 };
   try {
-    let lrWhere = 'TRUE';
+    let lrWhere = "t.record_state = 'active'";
+    const { delayGraceDays = 0 } = await getSettings().catch(() => ({}));
     const lrParams = [];
     if (divIds && divIds.length) {
       const { rows: divCodes } = await query(`SELECT code FROM divisions WHERE id IN ($1)`, [divIds]);
       const storeCodes = divCodes.map((d) => LR_STORE_ALIASES[d.code] || d.code);
       if (storeCodes.length) {
         lrParams.push(storeCodes);
-        lrWhere = `destination_store IN ($${lrParams.length})`;
+        lrWhere += ` AND t.destination_store IN ($${lrParams.length})`;
       }
     }
+    // Same status groups as the LR list pages (utils/logistics.js), so each
+    // number equals the row count of the page its dashboard card links to.
+    // Legacy codes (at_hub, exception) are counted with their successors.
     const { rows: [lrRow] } = await query(
       `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN current_status IN ('in_transit', 'at_hub', 'out_for_delivery') THEN 1 ELSE 0 END) AS in_transit,
-              SUM(CASE WHEN current_status = 'delivered' OR store_received_status = 'received_verified' THEN 1 ELSE 0 END) AS delivered,
-              SUM(CASE WHEN current_status = 'delayed' THEN 1 ELSE 0 END) AS delayed_count,
-              SUM(CASE WHEN current_status = 'exception' THEN 1 ELSE 0 END) AS exceptions,
-              SUM(CASE WHEN store_received_status = 'pending' AND current_status <> 'cancelled' THEN 1 ELSE 0 END) AS pending_receipt
-         FROM lr_tracking WHERE ${lrWhere}`, lrParams);
-    if (lrRow) lrSummary = lrRow;
-  } catch { /* lr_tracking optional if not yet migrated */ }
+              SUM(CASE WHEN ${groupSql('in_transit', 't')} OR t.current_status = 'at_hub' THEN 1 ELSE 0 END) AS in_transit,
+              SUM(CASE WHEN ${groupSql('out_for_delivery', 't')} THEN 1 ELSE 0 END) AS out_for_delivery,
+              SUM(CASE WHEN ${groupSql('delivered_all', 't')} THEN 1 ELSE 0 END) AS delivered,
+              SUM(CASE WHEN ${groupSql('delayed', 't', delayGraceDays)} THEN 1 ELSE 0 END) AS delayed_count,
+              SUM(CASE WHEN t.current_status IN ('delivery_failed','held_at_location','returned_to_supplier','exception') THEN 1 ELSE 0 END) AS exceptions,
+              SUM(CASE WHEN ${groupSql('goods_received', 't')} THEN 1 ELSE 0 END) AS goods_received,
+              SUM(CASE WHEN t.current_status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+              SUM(CASE WHEN t.store_received_status = 'pending' AND t.current_status NOT IN ('cancelled','returned_to_supplier') THEN 1 ELSE 0 END) AS pending_receipt
+         FROM lr_tracking t WHERE ${lrWhere}`, lrParams);
+    if (lrRow) lrSummary = Object.fromEntries(Object.entries(lrRow).map(([k, v]) => [k, Number(v || 0)]));
+  } catch (e) {
+    // lr_tracking may not be migrated yet on a fresh install; never fail the
+    // whole dashboard for it, but do not hide the error either.
+    console.error(`[reports/dashboard] LR summary unavailable (request ${req.id || '-'}): ${e.code || ''} ${e.message}`);
+  }
 
   // Pending approvals waiting in queue (scoped)
   let pendingApprovalList = [];
@@ -159,9 +171,27 @@ r.get('/dashboard', ah(async (req, res) => {
         ORDER BY po.created_at ASC LIMIT 6`, params)).rows;
   } catch {}
 
+  // Goods received against orders that have been sent to suppliers: ordered
+  // units vs units accepted on posted receipts (same scope and date filter).
+  const SENT = `po.status IN ('issued','partially_received','received','closed')`;
+  const { rows: [ordRow] } = await query(
+    `SELECT COALESCE(SUM(i.total_quantity),0) AS ordered_qty
+       FROM purchase_order_items i JOIN purchase_orders po ON po.id = i.po_id
+      WHERE ${W} AND ${SENT}`, params);
+  const { rows: [accRow] } = await query(
+    `SELECT COALESCE(SUM(ri.accepted_qty),0) AS accepted_qty
+       FROM receipt_items ri JOIN receipts rc ON rc.id = ri.receipt_id
+       JOIN purchase_orders po ON po.id = rc.po_id
+      WHERE rc.status = 'posted' AND ${W} AND ${SENT}`, params);
+  const goodsReceipt = {
+    ordered_qty: Number(ordRow?.ordered_qty || 0),
+    accepted_qty: Number(accRow?.accepted_qty || 0),
+  };
+
   res.json({
     kpis, byDivision, byStatus, bySection, bySupplier, recentAudit, divisionAdmins,
     monthly, recentPOs, workProgress, mySections: mySectionRows, lrSummary, pendingApprovalList,
+    goodsReceipt,
   });
 }));
 

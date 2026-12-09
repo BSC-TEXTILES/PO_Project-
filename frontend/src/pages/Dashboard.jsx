@@ -8,6 +8,8 @@ import StatusChip from '../components/StatusChip.jsx';
 import DateRangeBar from '../components/DateRangeBar.jsx';
 import { DashboardSkeleton } from '../components/Skeletons.jsx';
 import POStatusSummary from '../components/POStatusSummary.jsx';
+import { LiquidFill, LiquidBar, AnimatedNumber, pctOf } from '../components/Fluid.jsx';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.js';
 
 function fmtTime(d) {
   if (!d) return '';
@@ -136,23 +138,17 @@ function CollectionShareBars({ data }) {
   );
 }
 
-// Work-done progress ring (SVG, real completed/total ratio).
-function ProgressRing({ pct, size = 132 }) {
-  const r = (size - 16) / 2;
-  const c = 2 * Math.PI * r;
-  const done = Math.max(0, Math.min(100, pct));
+const num = (v) => Number(v || 0);
+const fmtInt = (v) => num(v).toLocaleString('en-IN');
+
+// One KPI tile: animated counter, click-through to the matching filtered list.
+function KpiCard({ to, tone = '', label, value, format, sub }) {
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="progress-ring">
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--line)" strokeWidth="12" />
-      <circle
-        cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#16a34a" strokeWidth="12"
-        strokeLinecap="round" strokeDasharray={`${(done / 100) * c} ${c}`}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        style={{ transition: 'stroke-dasharray .8s ease' }}
-      />
-      <text x="50%" y="47%" textAnchor="middle" dominantBaseline="middle" className="ring-num">{done.toFixed(0)}%</text>
-      <text x="50%" y="62%" textAnchor="middle" dominantBaseline="middle" className="ring-sub">work done</text>
-    </svg>
+    <Link to={to} className={`ent-kpi-card kpi-live ${tone}`} aria-label={`${label}: ${format ? format(num(value)) : fmtInt(value)} — open list`}>
+      <div className="ent-kpi-label"><span>{label}</span></div>
+      <div className="ent-kpi-val"><AnimatedNumber value={num(value)} format={format} /></div>
+      {sub && <div className="ent-kpi-sub">{sub}</div>}
+    </Link>
   );
 }
 
@@ -320,6 +316,11 @@ function MainDashboard() {
   const [brands, setBrands] = useState([]);
   const [colours, setColours] = useState([]);
   const [manufacturers, setManufacturers] = useState([]);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  // Live updates: another user's PO / approval / receipt / shipment change
+  // refetches the scoped numbers in place (no page reload, no pushed data).
+  useLiveRefresh(['purchase_orders', 'approvals', 'receipts', 'lr_tracking'], () => setReloadTick((t) => t + 1));
 
   // Fetch static master data once
   useEffect(() => {
@@ -373,17 +374,17 @@ function MainDashboard() {
 
     fetchDashboard();
     return () => { active = false; };
-  }, [selectedSectionId, selectedLocation, dateState.from, dateState.to]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSectionId, selectedLocation, dateState.from, dateState.to, reloadTick]);
 
   if (loading && !dashData) return <DashboardSkeleton />;
   if (error && !dashData) {
     return (
       <div className="page" style={{ padding: '24px' }}>
         <div className="card" style={{ maxWidth: 500, margin: '40px auto', textAlign: 'center', padding: 32, borderRadius: 12 }}>
-          <div style={{ fontSize: 36, marginBottom: 12 }}>⚠️</div>
-          <h3 style={{ margin: '0 0 8px', color: '#dc2626' }}>Failed to load dashboard metrics</h3>
-          <p style={{ color: '#64748b', fontSize: 13, marginBottom: 20 }}>{error}</p>
-          <button className="btn primary" onClick={() => window.location.reload()}>Retry</button>
+          <h3 style={{ margin: '0 0 8px', color: 'var(--danger)' }}>Dashboard figures could not be loaded</h3>
+          <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 20 }}>{error}</p>
+          <button className="btn primary" onClick={() => setReloadTick((t) => t + 1)}>Try again</button>
         </div>
       </div>
     );
@@ -400,10 +401,18 @@ function MainDashboard() {
   const totalColors = colours.length;
   const totalManufacturers = manufacturers.length;
 
-  const completedOrders = Number(workProgress.completed || 0);
-  const inProgressOrders = Number(kpis.issued || 0) + Number(kpis.partially_received || 0);
-  const pendingApprovalCount = Number(kpis.pending_approvals || 0);
-  const workPct = workProgress.total ? (completedOrders / workProgress.total) * 100 : 0;
+  const { goodsReceipt = {} } = dashData;
+  const completedOrders = num(workProgress.completed);
+  const pendingApprovalCount = num(kpis.pending_approvals);
+  // Every gauge is a plain ratio of database counts; null (shown "—") when there is nothing to measure.
+  const liveOrders = num(workProgress.total) - num(workProgress.cancelled) - num(workProgress.drafts);
+  const completionPct = pctOf(completedOrders, liveOrders);
+  const receivedPct = pctOf(goodsReceipt.accepted_qty, goodsReceipt.ordered_qty);
+  const lrActive = num(lrSummary.total) - num(lrSummary.cancelled);
+  const deliveredPct = pctOf(lrSummary.delivered, lrActive);
+  const approvalsCleared = liveOrders - pendingApprovalCount;
+  const approvalPct = pctOf(approvalsCleared, liveOrders);
+  const canLR = user.isSuperAdmin || hasPermission('lr.view');
   const canMonitor = user.isSuperAdmin || hasPermission('audit.view');
   const canCreatePO = user.isSuperAdmin || hasPermission('po.create');
 
@@ -459,43 +468,49 @@ function MainDashboard() {
         {refreshing && <span className="muted" style={{ fontSize: 12, marginLeft: 'auto' }}>Refreshing…</span>}
       </DateRangeBar>
 
-      {/* Primary 6-Card KPI Strip */}
-      <div className={`ent-kpi-grid ${refreshing ? 'widget-updating' : ''}`}>
-        <Link to="/purchase-orders" className="ent-kpi-card info">
-          <div className="ent-kpi-label"><span>Total Purchase Orders</span></div>
-          <div className="ent-kpi-val">{Number(kpis.total_pos || 0).toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">{Number(workProgress.drafts || 0)} drafts · {Number(kpis.issued || 0)} issued</div>
-        </Link>
+      {/* KPI strip — 8 live counters, each opens the matching filtered list */}
+      <div className={`ent-kpi-grid kpi-8 ${refreshing ? 'widget-updating' : ''}`}>
+        <KpiCard to="/purchase-orders" tone="info" label="Total Purchase Orders" value={kpis.total_pos}
+          sub={`${fmtInt(workProgress.drafts)} drafts · ${fmtInt(kpis.issued)} issued`} />
+        <KpiCard to="/approvals" tone="warn" label="Pending Approvals" value={pendingApprovalCount} sub="Awaiting review and sign-off" />
+        <KpiCard to="/purchase-orders?status=approved" tone="info" label="Approved Orders" value={kpis.approved} sub="Approved, not yet sent" />
+        {canLR
+          ? <KpiCard to="/lr-tracking/in-transit" tone="info" label="Orders In Transit" value={lrSummary.in_transit} sub={`${fmtInt(lrSummary.out_for_delivery)} out for delivery`} />
+          : <KpiCard to="/purchase-orders?status=issued" tone="info" label="Sent to Suppliers" value={kpis.issued} sub="Awaiting goods" />}
+        <KpiCard to="/purchase-orders?status=partially_received" tone="warn" label="Partially Received" value={kpis.partially_received} sub="Balance goods pending" />
+        <KpiCard to="/purchase-orders?status=received,closed" tone="ok" label="Fully Received" value={completedOrders}
+          sub={completionPct === null ? 'No active orders' : `${completionPct.toFixed(0)}% of active orders`} />
+        {canLR && <KpiCard to="/lr-tracking/delayed" tone="danger" label="Delayed Shipments" value={lrSummary.delayed_count}
+          sub={num(lrSummary.exceptions) ? `${fmtInt(lrSummary.exceptions)} other exceptions` : 'Past expected date or marked delayed'} />}
+        <KpiCard to="/purchase-orders" label="Total Purchase Value" value={kpis.total_value} format={inrCompact} sub="Excludes cancelled orders" />
+      </div>
 
-        <Link to="/approvals" className="ent-kpi-card warn">
-          <div className="ent-kpi-label"><span>Pending Approval</span></div>
-          <div className="ent-kpi-val">{pendingApprovalCount.toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">Awaiting review & sign-off</div>
-        </Link>
-
-        <Link to="/lr-tracking/in-transit" className="ent-kpi-card info">
-          <div className="ent-kpi-label"><span>Orders In Transit</span></div>
-          <div className="ent-kpi-val">{Number(lrSummary.in_transit || 0).toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">{Number(lrSummary.pending_receipt || 0)} awaiting store receipt</div>
-        </Link>
-
-        <Link to="/purchase-orders?status=partially_received" className="ent-kpi-card warn">
-          <div className="ent-kpi-label"><span>Partially Received</span></div>
-          <div className="ent-kpi-val">{Number(kpis.partially_received || 0).toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">Balance goods pending</div>
-        </Link>
-
-        <Link to="/purchase-orders?status=received,closed" className="ent-kpi-card ok">
-          <div className="ent-kpi-label"><span>Fully Received</span></div>
-          <div className="ent-kpi-val">{completedOrders.toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">{workPct.toFixed(0)}% completion rate</div>
-        </Link>
-
-        <Link to="/purchase-orders" className="ent-kpi-card">
-          <div className="ent-kpi-label"><span>Total PO Value</span></div>
-          <div className="ent-kpi-val">{inrCompact(kpis.total_value)}</div>
-          <div className="ent-kpi-sub">Active procurement total</div>
-        </Link>
+      {/* Water-fill progress — each level is the real ratio from the counts above */}
+      <div className={`card fluid-card ${refreshing ? 'widget-updating' : ''}`} style={{ marginBottom: 18 }}>
+        <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+          <span>Fulfilment at a glance</span>
+          <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Updates live as orders, receipts and shipments change</span>
+        </div>
+        <div className="fluid-row">
+          <Link to="/purchase-orders?status=received,closed" title="Open fully received orders">
+            <LiquidFill value={completionPct} tone="ok" label="Orders completed"
+              detail={`${fmtInt(completedOrders)} of ${fmtInt(liveOrders)} active orders`} />
+          </Link>
+          <Link to="/purchase-orders?status=partially_received" title="Open partially received orders">
+            <LiquidFill value={receivedPct} tone="accent" label="Goods received"
+              detail={`${fmtInt(goodsReceipt.accepted_qty)} of ${fmtInt(goodsReceipt.ordered_qty)} units accepted`} />
+          </Link>
+          {canLR && (
+            <Link to="/lr-tracking/delivered" title="Open delivered shipments">
+              <LiquidFill value={deliveredPct} tone="brand" label="Shipments delivered"
+                detail={`${fmtInt(lrSummary.delivered)} of ${fmtInt(lrActive)} shipments`} />
+            </Link>
+          )}
+          <Link to="/approvals" title="Open the approval queue">
+            <LiquidFill value={approvalPct} tone={pendingApprovalCount ? 'warning' : 'ok'} label="Approvals cleared"
+              detail={`${fmtInt(pendingApprovalCount)} still waiting`} />
+          </Link>
+        </div>
       </div>
 
       {/* Purchase-order status: one click per status to the filtered register */}
@@ -512,46 +527,47 @@ function MainDashboard() {
         <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <span>Location-wise Performance</span>
-            <div className="muted" style={{ fontSize: 12, fontWeight: 400, marginTop: 2 }}>Purchase order distribution across Belagavi, Davanagere, and Shivamogga</div>
+            <div className="muted" style={{ fontSize: 12, fontWeight: 400, marginTop: 2 }}>Order value by store, for the selected period and filters</div>
           </div>
-          <Link to="/lr-tracking" className="btn sm">
-            <Icon name="truck" size={14} /> LR Tracking Hub →
-          </Link>
+          {canLR && (
+            <Link to="/lr-tracking/locations" className="btn sm">
+              <Icon name="truck" size={14} /> Location logistics →
+            </Link>
+          )}
         </div>
-        <div className="table-responsive">
-          <table className="grid">
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Location</th>
-                <th className="num">Total Orders</th>
-                <th className="num">Total PO Value</th>
-                <th className="num">Share</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(byDivision.length ? byDivision : [
-                { code: 'BLG', name: 'Belagavi', pos: 0, value: 0 },
-                { code: 'DVG', name: 'Davanagere', pos: 0, value: 0 },
-                { code: 'SMG', name: 'Shivamogga', pos: 0, value: 0 },
-              ]).map((div) => {
-                const totalVal = Number(kpis.total_value || 0);
-                const share = totalVal > 0 ? ((Number(div.value || 0) / totalVal) * 100).toFixed(1) : '0.0';
-                return (
-                  <tr key={div.code || div.name} style={{ cursor: 'pointer' }} onClick={() => navigate(`/purchase-orders?search=${encodeURIComponent(div.code || div.name)}`)}>
-                    <td><span className="chip" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>{div.code || 'STORE'}</span></td>
-                    <td><strong>{div.name}</strong></td>
-                    <td className="num">{Number(div.pos || 0).toLocaleString('en-IN')}</td>
-                    <td className="num"><strong>{inrCompact(div.value)}</strong></td>
-                    <td className="num muted">{share}%</td>
-                    <td><Link to={`/purchase-orders?search=${encodeURIComponent(div.code || div.name)}`} className="btn sm ghost" onClick={(e) => e.stopPropagation()}>View Orders →</Link></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        {byDivision.length ? (
+          <div className="table-responsive">
+            <table className="grid">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Location</th>
+                  <th className="num">Orders</th>
+                  <th className="num">Order value</th>
+                  <th style={{ minWidth: 180 }}>Share of value</th>
+                  <th><span className="sr-only">Open</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {byDivision.map((div) => {
+                  const href = `/purchase-orders?search=${encodeURIComponent(div.code || div.name)}`;
+                  return (
+                    <tr key={div.code || div.name} style={{ cursor: 'pointer' }} onClick={() => navigate(href)}>
+                      <td><span className="chip" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>{div.code || '—'}</span></td>
+                      <td><strong>{div.name}</strong></td>
+                      <td className="num">{fmtInt(div.pos)}</td>
+                      <td className="num"><strong>{inrCompact(div.value)}</strong></td>
+                      <td><LiquidBar value={pctOf(div.value, kpis.total_value)} digits={1} label={`${div.name} share of order value`} /></td>
+                      <td><Link to={href} className="btn sm ghost" onClick={(e) => e.stopPropagation()}>View orders →</Link></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty-inline">No purchase orders for the selected period and filters.</div>
+        )}
       </div>
 
       {/* Action Center: Pending Approvals + LR Shipment Alerts */}
@@ -583,30 +599,30 @@ function MainDashboard() {
           )}
         </div>
 
-        <div className="card">
-          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>LR Tracking & Delivery Alerts</span>
-            <Link to="/lr-tracking/track" className="btn sm">Track Orders →</Link>
+        {canLR ? (
+          <div className="card">
+            <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Shipments</span>
+              <Link to="/lr-tracking/all" className="btn sm">All shipments →</Link>
+            </div>
+            <div className="lr-mini-grid">
+              {[
+                ['/lr-tracking/in-transit', 'info', 'In transit', lrSummary.in_transit],
+                ['/lr-tracking/out-for-delivery', 'info', 'Out for delivery', lrSummary.out_for_delivery],
+                ['/lr-tracking/delivered', 'ok', 'Delivered', lrSummary.delivered],
+                ['/lr-tracking/delayed', 'danger', 'Delayed', lrSummary.delayed_count],
+              ].map(([to, tone, label, v]) => (
+                <Link key={to} to={to} className={`ent-kpi-card ${tone}`}>
+                  <div className="ent-kpi-label">{label}</div>
+                  <div className="ent-kpi-val"><AnimatedNumber value={num(v)} /></div>
+                </Link>
+              ))}
+            </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>
+              {fmtInt(lrSummary.pending_receipt)} shipment{num(lrSummary.pending_receipt) === 1 ? '' : 's'} not yet received at the store
+            </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginTop: 8 }}>
-            <Link to="/lr-tracking/track" className="ent-kpi-card info" style={{ padding: '12px 14px' }}>
-              <div className="ent-kpi-label">In Transit</div>
-              <div className="ent-kpi-val" style={{ fontSize: 22 }}>{Number(lrSummary.in_transit || 0)}</div>
-            </Link>
-            <Link to="/lr-tracking/receiving" className="ent-kpi-card warn" style={{ padding: '12px 14px' }}>
-              <div className="ent-kpi-label">Pending Store Receipt</div>
-              <div className="ent-kpi-val" style={{ fontSize: 22 }}>{Number(lrSummary.pending_receipt || 0)}</div>
-            </Link>
-            <Link to="/lr-tracking/track" className="ent-kpi-card ok" style={{ padding: '12px 14px' }}>
-              <div className="ent-kpi-label">Delivered</div>
-              <div className="ent-kpi-val" style={{ fontSize: 22 }}>{Number(lrSummary.delivered || 0)}</div>
-            </Link>
-            <Link to="/lr-tracking/track" className="ent-kpi-card danger" style={{ padding: '12px 14px' }}>
-              <div className="ent-kpi-label">Delayed / Exceptions</div>
-              <div className="ent-kpi-val" style={{ fontSize: 22 }}>{Number(lrSummary.delayed_count || 0) + Number(lrSummary.exceptions || 0)}</div>
-            </Link>
-          </div>
-        </div>
+        ) : <div />}
       </div>
 
       {/* Recent Purchase Orders Table */}
@@ -658,14 +674,16 @@ function MainDashboard() {
               <Icon name="arrowRight" size={14} className="qa-tile-arrow" />
             </Link>
           )}
-          <Link to="/lr-tracking/upload" className="qa-tile">
-            <span className="qa-tile-icon green"><Icon name="camera" size={17} /></span>
-            <span className="qa-tile-body">
-              <span className="qa-tile-title">Upload LR Document</span>
-              <span className="qa-tile-desc">OCR scan & link lorry receipt</span>
-            </span>
-            <Icon name="arrowRight" size={14} className="qa-tile-arrow" />
-          </Link>
+          {(user.isSuperAdmin || hasPermission('lr.manage')) && (
+            <Link to="/lr-tracking/scan" className="qa-tile">
+              <span className="qa-tile-icon green"><Icon name="camera" size={17} /></span>
+              <span className="qa-tile-body">
+                <span className="qa-tile-title">Upload LR Document</span>
+                <span className="qa-tile-desc">OCR scan & link lorry receipt</span>
+              </span>
+              <Icon name="arrowRight" size={14} className="qa-tile-arrow" />
+            </Link>
+          )}
           <Link to="/purchase-orders" className="qa-tile">
             <span className="qa-tile-icon amber"><Icon name="po" size={17} /></span>
             <span className="qa-tile-body">
@@ -694,13 +712,23 @@ function MainDashboard() {
           <MonthlyHBar data={monthly} />
         </div>
 
-        <div className={`card progress-card ${refreshing ? 'widget-updating' : ''}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="card-title" style={{ alignSelf: 'flex-start', width: '100%' }}>Order Completion Ratio</div>
-          <div style={{ margin: '14px 0' }}><ProgressRing pct={workPct} /></div>
-          <div className="donezo-legend" style={{ display: 'flex', gap: 14, fontSize: 12, fontWeight: 600, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#16a34a' }} />Completed ({completedOrders})</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f59e0b' }} />In Progress ({inProgressOrders})</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#64748b' }} />Pending ({pendingApprovalCount})</span>
+        <div className={`card ${refreshing ? 'widget-updating' : ''}`}>
+          <div className="card-title">Order pipeline</div>
+          <div className="pipeline-list">
+            {[
+              ['Draft', workProgress.drafts, '/purchase-orders?status=draft', 'var(--neutral, #7A8699)'],
+              ['In approval', workProgress.in_approval, '/approvals', 'var(--warning)'],
+              ['Approved / sent', workProgress.approved_issued, '/purchase-orders?status=approved,issued', 'var(--accent)'],
+              ['Partially received', workProgress.partially_received, '/purchase-orders?status=partially_received', 'var(--warning)'],
+              ['Completed', workProgress.completed, '/purchase-orders?status=received,closed', 'var(--ok)'],
+              ['Cancelled', workProgress.cancelled, '/purchase-orders?status=cancelled', 'var(--danger)'],
+            ].map(([label, v, to, color]) => (
+              <Link key={label} to={to} className="pipeline-row">
+                <span className="pipeline-label">{label}</span>
+                <LiquidBar value={pctOf(v, workProgress.total)} tone={color} showValue={false} label={`${label} share of orders`} />
+                <span className="pipeline-count"><AnimatedNumber value={num(v)} /></span>
+              </Link>
+            ))}
           </div>
         </div>
       </div>

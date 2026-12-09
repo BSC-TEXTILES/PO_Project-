@@ -76,7 +76,9 @@ export default function UserAccess() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user: me } = useAuth();
-  const isAdmin = !!(me?.isSuperAdmin || (me?.roles || []).includes('domain_admin'));
+  // Matches the API: only the Administrator may change access, and never their own.
+  const isSelf = String(me?.id) === String(id);
+  const isAdmin = !!me?.isSuperAdmin && !isSelf;
 
   const [data, setData] = useState(null); // GET /users/:id/access response
   const [allPerms, setAllPerms] = useState([]);
@@ -92,6 +94,7 @@ export default function UserAccess() {
   const [expandedModules, setExpandedModules] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [confirmPw, setConfirmPw] = useState('');
   const [msg, setMsg] = useState({ type: '', text: '' });
 
   /* load */
@@ -198,7 +201,9 @@ export default function UserAccess() {
         divisionIds: selDivisions,
         sectionIds: selSections,
         permissionOverrides,
+        ...(confirmPw ? { confirmPassword: confirmPw } : {}),
       });
+      setConfirmPw('');
       setMsg({ type: 'success', text: 'Access settings saved successfully.' });
     } catch (e) { setMsg({ type: 'error', text: errMessage(e) }); }
     setBusy(false);
@@ -228,6 +233,11 @@ export default function UserAccess() {
               style={{ padding: '7px 14px', borderRadius: 7, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 13, color: '#374151' }}>
               ↺ Reset to Role
             </button>
+            {selRoles.includes('super_admin') && !(data?.roles || []).includes('super_admin') && (
+              <input type="password" autoComplete="current-password" placeholder="Your password to grant Super Admin"
+                aria-label="Your password to grant Super Admin" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)}
+                style={{ padding: '7px 10px', borderRadius: 7, border: '1px solid var(--warning)', fontSize: 13, minWidth: 240 }} />
+            )}
             <button onClick={save} disabled={busy}
               style={{ padding: '8px 18px', borderRadius: 7, border: 'none', background: '#1d4ed8', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
               {busy ? 'Saving…' : '💾 Save Access'}
@@ -235,6 +245,8 @@ export default function UserAccess() {
           </div>
         )}
       </div>
+
+      {isSelf && <Alert type="info">This is your own account. Your roles, locations and permissions can only be changed by another administrator.</Alert>}
 
       {/* Alert */}
       {msg.text && <Alert type={msg.type} onClose={() => setMsg({ type: '', text: '' })}>{msg.text}</Alert>}

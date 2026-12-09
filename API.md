@@ -45,6 +45,33 @@
 - **Auth**: Bearer Token
 - **Description**: Revokes active session token in `user_sessions`.
 
+### 1.5 POST `/api/auth/signup`
+- **Auth**: none (rate-limited 5/min/IP)
+- **Behaviour**: creates the account as **`inactive`** with no roles. Sign-in is refused until an administrator activates it (`PATCH /api/users/:id { status: 'active' }`); an activated account with no role has no permissions (default deny).
+- **Response `201`**: `{ message, status: 'inactive' }`
+
+### 1.6 Request ids
+Every response carries `X-Request-Id` (the client's value if it is 8–64 plain characters, otherwise a server UUID). Audit rows written during the request store it in `audit_logs.request_id`.
+
+## 1A. User & Role Administration (RBAC)
+
+All routes need `users.manage`; changing access additionally needs the Administrator (`super_admin`) unless stated.
+
+| Route | Notes |
+|---|---|
+| `PATCH /api/users/:id` | Validates `status` (`active`/`inactive`/`archived`), role codes, location and section ids (400 on unknown). Changing your **own** roles/locations/sections/status → 403 (unchanged values are allowed). Deactivation ends all of the user's sessions at once and is audited as `deactivate`. Newly granting `super_admin` requires `confirmPassword` (the acting admin's password) → 403 otherwise. |
+| `PUT /api/users/:id/access` | Same validation; unknown permission ids in `permissionOverrides` → 400; own account → 403; `super_admin` grant needs `confirmPassword`. |
+| `POST /api/users` | Same `super_admin` confirmation and validation. |
+| `POST /api/users/:id/reset-password` | Not for your own account (use Profile → Change password). Ends all of the target's sessions, sets `force_password_reset`, clears lockout. Returns `{ ok, sessionsRevoked }`. |
+| `POST /api/users/:id/revoke-sessions` | Signs the user out everywhere. `{ ok, sessionsRevoked }`. Audited `sessions_revoked`. |
+| `GET /api/users/:id/sessions` | `{ data: current per-tab sessions, history: sign-in/out audit events, revocations }`. |
+| `GET /api/users/:id/history` | Account and permission change history (audit trail, with `request_id`). |
+| `GET /api/roles/meta/summary` | `total_users, active_users, inactive_users, awaiting_activation, active_without_role, users_with_denies, total_roles, active_roles, custom_roles`. |
+| `GET /api/roles/:id/history` | Permission change history for one role. |
+| `POST /api/roles`, `PUT /api/roles/:id/permissions`, `POST /api/roles/:id/duplicate`, `PATCH /api/roles/:id` | `super_admin` or `roles.manage`. Permission ids are validated (400). A non-Super-Admin manager cannot grant a permission they do not hold, cannot change a role they hold, and cannot touch `super_admin` (403). The Super Admin role cannot be duplicated (400). An `inactive` role grants nothing, effective on the holder's next request. |
+
+Reference lists `GET /api/departments`, `/api/manufacturers[/:id]`, `/api/locations[/:id]`, `/api/product-types[/:id]`, `/api/collections` need the module's own `*.view` or one of `masters.view`, `catalogue.view`, `products.view`, `po.view`, `po.create`; `/api/videos*` need `videos.view` or `masters.view`. Previously any signed-in account could read them.
+
 ---
 
 ## 2. Purchase Orders Endpoints
@@ -148,7 +175,10 @@ Receiving goods (`POST /api/receipts`) moves the PO to `partially_received` / `r
 ### 4.1 GET `/api/reports/dashboard`
 - **Auth**: Bearer Token (`reports.view`)
 - **Query Params**: `range` (`today`, `yesterday`, `week`, `month`, `custom`), `start`, `end`, `location`.
-- **Response**: Summary metrics and branch performance totals.
+- **Response**: Summary metrics and branch performance totals. Notable fields:
+  - `kpis`: `total_pos`, `total_value` (excludes cancelled), `pending_approvals`, `approved`, `issued`, `partially_received`, `completed`.
+  - `lrSummary` (numbers; active, non-draft shipments; location-scoped): `total`, `in_transit`, `out_for_delivery`, `delivered`, `delayed_count`, `exceptions`, `goods_received`, `cancelled`, `pending_receipt`. Each uses the same status group as `GET /api/logistics/tracking?group=…` (`in_transit`, `out_for_delivery`, `delivered_all`, `delayed` incl. overdue with grace days, `goods_received`), so a dashboard count equals the list page it links to.
+  - `goodsReceipt`: `{ ordered_qty, accepted_qty }` — units on POs sent to suppliers (issued / partially_received / received / closed) vs units accepted on posted receipts, same scope and date filter. Drives the "Goods received" water-fill gauge.
 
 ### 4.2 GET `/api/reports/export`
 - **Auth**: Bearer Token (`reports.export`)

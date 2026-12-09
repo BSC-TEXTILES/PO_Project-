@@ -201,7 +201,7 @@ r.post('/signup', rateLimit(5, 60 * 1000), validate({ body: signupSchema }), ah(
   const newUserId = newId();
   await query(
     `INSERT INTO users (id, email, username, full_name, password_hash, status)
-     VALUES ($5, $1, $2, $3, $4, 'active')`,
+     VALUES ($5, $1, $2, $3, $4, 'inactive')`, // default deny: an administrator activates the account and assigns access
     [email, username, fullName, hash, newUserId]);
 
 
@@ -210,7 +210,7 @@ r.post('/signup', rateLimit(5, 60 * 1000), validate({ body: signupSchema }), ah(
     entityType: 'user', entityId: newUserId, afterValue: { email, username },
   }).catch(() => {});
 
-  res.status(201).json({ message: 'Account created successfully' });
+  res.status(201).json({ message: 'Account created. An administrator must activate it and assign access before you can sign in.', status: 'inactive' });
 }));
 
 // POST /api/auth/refresh — auto-renew session token

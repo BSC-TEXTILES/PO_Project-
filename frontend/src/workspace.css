@@ -6,12 +6,16 @@
   --muted: #667085;
   --line: #E4E7EC;
   --brand: #193653;
-  --accent: #2F5F93;
+  --accent: #315F91;
   --accent-hover: #193653;
   --accent-light: #EEF4FA;
   --ok: #16845B;
+  --ok-light: #E8F5EF;
   --warning: #D99120;
+  --warning-light: #FDF4E3;
   --danger: #D64545;
+  --danger-light: #FCECEC;
+  --ease-fluid: cubic-bezier(.22, .9, .3, 1);
   --neutral: #7A8699;
   --radius: 10px;
   --radius-sm: 8px;
@@ -334,10 +338,10 @@ html[data-theme='dark'] table.grid th, html[data-theme='dark'] table.grid tbody 
   color: var(--muted);
   line-height: 1.35;
 }
-.donezo-stat-card.polist-card.po-sum-card.ok { border-top-color: #15803d; }
-.donezo-stat-card.polist-card.po-sum-card.warn { border-top-color: #d97706; }
+.donezo-stat-card.polist-card.po-sum-card.ok { border-top-color: var(--ok); }
+.donezo-stat-card.polist-card.po-sum-card.warn { border-top-color: var(--warning); }
 .donezo-stat-card.polist-card.po-sum-card.info { border-top-color: #0284c7; }
-.donezo-stat-card.polist-card.po-sum-card.danger { border-top-color: #dc2626; }
+.donezo-stat-card.polist-card.po-sum-card.danger { border-top-color: var(--danger); }
 .donezo-stat-card.polist-card.po-sum-card.value { border-top-color: var(--accent); background: var(--accent-light); }
 .donezo-stat-card.polist-card.po-sum-card.active { border-color: var(--accent); border-top-color: var(--accent); background: var(--accent-light); }
 

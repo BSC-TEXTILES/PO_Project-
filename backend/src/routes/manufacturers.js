@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query, pool, newId } from '../config/db.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireReferenceRead } from '../middleware/auth.js';
 import { badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 
@@ -8,7 +8,7 @@ const r = Router();
 r.use(authenticate);
 
 // List manufacturers with pagination + search
-r.get('/', ah(async (req, res) => {
+r.get('/', requireReferenceRead('manufacturers.view'), ah(async (req, res) => {
   const { page = 1, limit = 20, search = '', status = '' } = req.query;
   const offset = (Math.max(1, Number(page)) - 1) * Number(limit);
   const params = [];
@@ -26,7 +26,7 @@ r.get('/', ah(async (req, res) => {
 }));
 
 // Get single manufacturer
-r.get('/:id', ah(async (req, res) => {
+r.get('/:id', requireReferenceRead('manufacturers.view'), ah(async (req, res) => {
   const { rows } = await query(`SELECT * FROM manufacturers WHERE id=$1`, [req.params.id]);
   if (!rows.length) throw notFoundError('Manufacturer');
   res.json({ data: rows[0] });

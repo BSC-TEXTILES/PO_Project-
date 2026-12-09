@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { query, withTransaction, newId } from '../config/db.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireReferenceRead } from '../middleware/auth.js';
 import { badRequest, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 
@@ -19,7 +19,7 @@ function trimOrNull(v) {
 }
 
 // ---------- COLLECTIONS ----------
-r.get('/collections', ah(async (req, res) => {
+r.get('/collections', requireReferenceRead('collections.view'), ah(async (req, res) => {
 
   const { rows } = await query(
     `SELECT c.*, (SELECT count(*) FROM brand_collections bc WHERE bc.collection_id = c.id) AS brand_count

@@ -10,6 +10,8 @@ import path from 'node:path';
 // Files are stored via the universal storage util; metadata lives in `videos`.
 const r = Router();
 r.use(authenticate);
+// Media library: readable with videos.view (or masters.view); default deny otherwise.
+const VIDEO_READ = requireAnyPermission(['videos.view', 'masters.view']);
 
 const CATEGORIES = ['training', 'product', 'process', 'marketing', 'general', 'other'];
 
@@ -22,7 +24,7 @@ function rowPayload(row) {
 }
 
 // GET /api/videos?category=&search=&status= — list (videos.view or masters.view)
-r.get('/', ah(async (req, res) => {
+r.get('/', VIDEO_READ, ah(async (req, res) => {
   const { category, search, status } = req.query;
   const clauses = []; const params = [];
   if (status) { params.push(status); clauses.push(`v.status = $${params.length}`); }
@@ -38,12 +40,12 @@ r.get('/', ah(async (req, res) => {
 }));
 
 // GET /api/videos/meta — categories for filters
-r.get('/meta', ah(async (req, res) => {
+r.get('/meta', VIDEO_READ, ah(async (req, res) => {
   res.json({ data: { categories: CATEGORIES } });
 }));
 
 // GET /api/videos/:id — full detail
-r.get('/:id', ah(async (req, res) => {
+r.get('/:id', VIDEO_READ, ah(async (req, res) => {
   const { rows } = await query(
     `SELECT v.*, u.full_name AS uploaded_by_name, u.email AS uploaded_by_email
        FROM videos v LEFT JOIN users u ON u.id = v.uploaded_by

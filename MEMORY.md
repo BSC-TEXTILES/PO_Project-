@@ -90,6 +90,22 @@
 - **Install-app modal** blocked every page load in Chrome/Edge; it now shows once per browser.
 - **Migrator** created the DB and `schema_migrations` with `utf8mb4_0900_ai_ci` (MariaDB-incompatible) — now `utf8mb4_unicode_ci`. `@index table.name` marker added to both migrators.
 
+### 1.17 RBAC Hardening (9 December 2026)
+- **Self-signup was active immediately** (comment and UI said "inactive until an admin activates"). Now `inactive`; admin activates from Users.
+- **Reference data leaked to zero-permission accounts**: `GET /departments`, `/manufacturers`, `/locations`, `/product-types`, `/collections`, `/videos*` only checked sign-in. Now `requireReferenceRead()` / `VIDEO_READ` (see `middleware/auth.js`). Guarded by `tests/rbac-zero-access.mjs`.
+- **Deactivation / password reset left sessions open** (blocked only while inactive; reactivation revived them). Both now end sessions; new `POST /users/:id/revoke-sessions`.
+- **Escalation paths closed**: self-modification of access; delegated `roles.manage` granting beyond own permissions or editing own role; duplicating `super_admin`; unvalidated role codes / ids / status / permission ids (raw 500s or silent drops). Granting `super_admin` needs `confirmPassword`.
+- **Request ids**: `utils/requestContext.js` (AsyncLocalStorage) — every response has `X-Request-Id`; `logAudit` stamps it automatically.
+- **Invariant — session rows**: `user_sessions` has UNIQUE(user_id, tab_id); a new sign-in in the same tab replaces the row. Full sign-in history therefore lives in `audit_logs` (`action_type = 'login'`), which `GET /users/:id/sessions` returns as `history`.
+- **Not changed**: login reveals "Account is not active" before checking the password (account enumeration, minor); `/uploads` is public static (see SECURITY.md residual risk); no HR module exists, so no HR role was invented.
+
+### 1.16 Dashboard Shipment Counts & Fluid UI (9 December 2026)
+- **Dashboard LR counts were wrong**: `/reports/dashboard` counted only legacy statuses (`at_hub`, `exception`), lumped out-for-delivery into In Transit, ignored `goods_received`/`completed` for Delivered, included draft LR records, and a bare `catch {}` hid errors as zeros. It now reuses `groupSql()` from `utils/logistics.js` (with `delayGraceDays`) plus `record_state = 'active'`; counts verified equal to the LR list pages. Errors are logged.
+- **Fresh installs lacked `lr.confirm_delivery`** for `domain_admin` / `receiving_user`: migration 011 grants it with `INSERT … SELECT … WHERE r.code IN (…)`, which matches nothing when migrations run before the seed creates the roles. `scripts/seed.js` now grants it as well. Databases whose roles existed before 011 ran are unaffected.
+- **Fluid components** (`frontend/src/components/Fluid.jsx`): `LiquidFill`, `LiquidBar`, `AnimatedNumber`. Invariant: they show only caller-supplied ratios of API data; unknown → "—" (never 0%); motion off under `prefers-reduced-motion`.
+- **Live refresh**: Dashboard and PO details now subscribe to `useLiveRefresh` (WebSocket change bus); dashboard Retry refetches instead of `location.reload()`.
+- **Design tokens**: spec palette in both `:root` blocks; ~270 hard-coded legacy hex colours in CSS now use `var(--accent|ink|muted|line|ok|warning|danger|brand)`. Inline colours in JSX are not migrated yet.
+
 ---
 
 ## 2. Core Architectural Invariants (DO NOT VIOLATE)
