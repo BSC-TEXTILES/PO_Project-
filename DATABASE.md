@@ -66,18 +66,30 @@ MariaDB 11.8 does not support MySQL 8's default `utf8mb4_0900_ai_ci`. All 60 dat
 
 ## 4. Migration Safeguards & Version History
 
-Migrations are executed sequentially via `backend/src/autoMigrate.js`:
+Migrations live in `database/mysql/` (mirrored in `backend/database/mysql/`). They are applied in order by `npm run db:migrate --prefix backend` and, on start-up, by `backend/src/config/autoMigrate.js`. Applied files are recorded with a SHA-256 checksum in `schema_migrations`; an applied file must never be edited — add a new one.
 
-| Migration File | Description | Safeguard Applied |
-| :--- | :--- | :--- |
-| `001_schema.sql` | Base DDL for core tables and constraints | Uses `CREATE TABLE IF NOT EXISTS` |
-| `002_views.sql` | Analytical and reporting views | Replaced with standard views |
-| `003_rbac_seed.sql` | Default system roles and permissions | Seeded idempotently via `INSERT IGNORE` |
-| `004_catalog_seed.sql`| Initial division, department, and category data | Seeded idempotently |
-| `005_lr_tracking.sql`| LR tracking, extraction, and sync tables | `utf8mb4_unicode_ci` enforced |
-| `006_users_departments.sql`| Supervisor department scoping tables | Composite keys verified |
-| `007_collation_fix.sql` | Fixes MariaDB collations across all tables | Scripted `ALTER TABLE ... CONVERT TO` |
-| `008_remove_uk_columns.sql` | Drops non-functional `_uk` generated columns | Removes legacy virtual columns |
+Statements preceded by `-- @fk table.name`, `-- @column table.col` or `-- @index table.name` are skipped when that object already exists, so every file is safe to re-run.
+
+| Migration File | Description |
+| :--- | :--- |
+| `001_schema.sql` | Base tables, constraints and foreign keys |
+| `002_audit_log_immutability.sql` | Append-only triggers on `audit_logs` (optional: needs TRIGGER privilege) |
+| `003_password_reset_columns.sql` | Password-reset token columns on `users` |
+| `004_import_history.sql` | Import sessions and per-row records |
+| `005_brand_qr_code.sql` | Brand QR code column |
+| `006_rbac_permission_catalog.sql` | Permission codes used by page guards and APIs, with role grants |
+| `007_user_permissions_rbac.sql` | Per-user permission overrides, role status |
+| `008_lr_tracking_system.sql` | LR tracking, transporters, shipment locations; shipment columns on `purchase_orders` |
+| `009_role_dashboards.sql` | Role dashboard profiles and saved layouts |
+| `010_po_operations.sql` | PO cancel / duplicate / rejection / supplier-confirmation columns, `purchase_order_remarks`, PO indexes, `po.cancel` permission; fixes the `approval_instances.status` enum (see below) |
+
+### 4.1 Migration 010 details (December 2026)
+- **`approval_instances.status`** gains `rejected` and `sent_back`. The approval engine already wrote these values; under `STRICT_TRANS_TABLES` the write failed (`ERROR 1265 Data truncated`) and every rejection / send-back rolled back with a 500. Rows a non-strict server stored as `''` are repaired from the last recorded approval action.
+- **`purchase_orders`** new nullable columns: `rejected_at`, `rejection_reason`, `cancelled_at`, `cancelled_by`, `cancel_reason`, `supplier_confirmed_at`, `supplier_reference`, `duplicated_from_id`. Existing drafts whose latest approval was a rejection are back-filled with `rejected_at`.
+- **`purchase_order_remarks`** (`id`, `po_id` → `purchase_orders` ON DELETE CASCADE, `user_id` → `users`, `body`, `created_at`), InnoDB / `utf8mb4_unicode_ci`.
+- **Indexes**: `idx_po_status_expected (status, expected_delivery_date)` for the overdue filter, `idx_po_section_status (section_id, status)` for section-scoped summaries, `idx_ai_po_created (po_id, created_at)` for approval look-ups.
+- **Permission** `po.cancel`, granted to every role that holds `po.close` (seed: super_admin, domain_admin, purchase_manager).
+- No data is deleted and no column is dropped.
 
 ---
 
@@ -91,4 +103,8 @@ Migrations are executed sequentially via `backend/src/autoMigrate.js`:
 | `lr_tracking` | `idx_lr_number` | `(lr_number)` | Fast live status tracking |
 | `lr_tracking` | `idx_lr_status_synced` | `(status, last_synced_at)` | 20m background sync worker |
 | `audit_logs` | `idx_audit_entity` | `(entity_type, entity_id)` | PO revision and history tabs |
+| `purchase_orders` | `idx_po_status_expected` | `(status, expected_delivery_date)` | Overdue filter and PO summary (010) |
+| `purchase_orders` | `idx_po_section_status` | `(section_id, status)` | Section-scoped register / summary (010) |
+| `approval_instances` | `idx_ai_po_created` | `(po_id, created_at)` | Latest approval per PO (010) |
+| `purchase_order_remarks` | `idx_po_remarks_po` | `(po_id, created_at)` | Internal remarks panel (010) |
 | `user_sessions` | `idx_sessions_token` | `(token_hash, expires_at)` | Real-time auth verification |

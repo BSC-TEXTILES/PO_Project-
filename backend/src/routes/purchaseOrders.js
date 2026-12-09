@@ -9,6 +9,7 @@ import { fetchBrandImage } from '../utils/brandImage.js';
 import { logAudit } from '../utils/audit.js';
 import { notifyUsers, notifyRole } from '../utils/notify.js';
 import { generatePOCsv, generatePOPdf, generatePOListCsv } from '../utils/poExport.js';
+import * as XLSX from 'xlsx';
 
 // Purchase Order engine — FRS §12 (PO requirements), §13 (commercials), §14 (governance), §31.1 (lifecycle).
 // All monetary values are recomputed server-side before persistence (RB-017 / SYS-01).
@@ -300,6 +301,7 @@ function extractHeader(body) {
     sectionId: body?.sectionId || null,
     supplierId: body?.supplierId || null,
     paymentTerms: trimOrNull(body?.paymentTerms),
+    locationId: body?.locationId || null,
     deliveryTerms: trimOrNull(body?.deliveryTerms),
     taxScheme: trimOrNull(body?.taxScheme) || 'GST_INTRA',
     expectedDeliveryDate: body?.expectedDeliveryDate || null,
@@ -310,7 +312,30 @@ function extractHeader(body) {
   };
 }
 
+const PAYMENT_TERMS = ['advance', 'net_30', 'net_60', 'against_delivery', 'custom'];
+
+// Header values that the database would otherwise reject with a raw error.
+async function assertHeaderValues(client, h) {
+  if (h.paymentTerms && !PAYMENT_TERMS.includes(h.paymentTerms)) {
+    throw badRequest(`paymentTerms must be one of ${PAYMENT_TERMS.join(', ')}`);
+  }
+  if (h.expectedDeliveryDate && !/^\d{4}-\d{2}-\d{2}/.test(String(h.expectedDeliveryDate))) {
+    throw badRequest('expectedDeliveryDate must be a date (YYYY-MM-DD)');
+  }
+  if (h.locationId) {
+    const { rows: [loc] } = await client.query(`SELECT status FROM locations WHERE id=$1`, [h.locationId]);
+    if (!loc) throw badRequest('Delivery location not found');
+    if (loc.status === 'archived') throw badRequest('Delivery location is archived');
+  }
+  if (h.supplierId) {
+    const { rows: [sup] } = await client.query(`SELECT status FROM suppliers WHERE id=$1`, [h.supplierId]);
+    if (!sup) throw badRequest('Supplier not found');
+    if (sup.status !== 'active') throw badRequest('Supplier is not active');
+  }
+}
+
 async function assertActiveRefs(client, h, user) {
+  await assertHeaderValues(client, h);
 
   // Division: prefer explicit h.divisionId; fall back to user's first authorized division,
   // then to the section → department → division chain (for non-global departments).
@@ -354,11 +379,16 @@ async function assertActiveRefs(client, h, user) {
 
 const PO_POLICY_DEFAULTS = { gst_percent: 18, max_discount_percent: 15, max_margin_percent: 60 };
 
-// ---------- GET /api/purchase-orders — list (RB-018 scoped) ----------
-r.get('/', PO_VIEW, ah(async (req, res) => {
-  const { divisionId, departmentId, sectionId, status, supplierId, search, from, to, page = 1, pageSize, limit: limitParam } = req.query;
+// Statuses in which a PO is still waiting for goods; past its expected
+// delivery date such a PO counts as overdue.
+const OPEN_DELIVERY_STATUSES = ['approved', 'issued', 'partially_received'];
+const ALL_PO_STATUSES = ['draft', 'submitted', 'under_review', 'approved', 'issued', 'partially_received', 'received', 'closed', 'cancelled'];
 
-
+// WHERE clause shared by the register, the status summary and the exports, so
+// every view of "my purchase orders" applies the same scope (RB-001 / RB-018)
+// and the same filters. `status` accepts one status or a comma-separated list.
+function buildPOFilter(req, { includeStatus = true } = {}) {
+  const { divisionId, departmentId, sectionId, status, supplierId, search, from, to, overdue, rejected } = req.query;
   const clauses = []; const params = [];
   if (!req.user.isSuperAdmin) { params.push(req.user.divisionIds || []); clauses.push(`po.division_id IN ($${params.length})`); }
   if (!req.user.isSuperAdmin && (req.user.sectionIds || []).length) {
@@ -368,38 +398,99 @@ r.get('/', PO_VIEW, ah(async (req, res) => {
   if (divisionId) { params.push(divisionId); clauses.push(`po.division_id = $${params.length}`); }
   if (departmentId) { params.push(departmentId); clauses.push(`po.department_id = $${params.length}`); }
   if (sectionId) { params.push(sectionId); clauses.push(`po.section_id = $${params.length}`); }
-  if (status) { params.push(status); clauses.push(`po.status = $${params.length}`); }
+  if (includeStatus && status) {
+    const list = String(status).split(',').map((x) => x.trim()).filter((x) => ALL_PO_STATUSES.includes(x));
+    if (!list.length) throw badRequest(`status must be one of ${ALL_PO_STATUSES.join(', ')}`);
+    params.push(list); clauses.push(`po.status IN ($${params.length})`);
+  }
+  if (includeStatus && /^(1|true)$/i.test(String(overdue || ''))) {
+    params.push(OPEN_DELIVERY_STATUSES); clauses.push(`po.status IN ($${params.length})`);
+    params.push(businessDate()); clauses.push(`po.expected_delivery_date < $${params.length}`);
+  }
+  if (includeStatus && /^(1|true)$/i.test(String(rejected || ''))) {
+    clauses.push(`po.status = 'draft' AND po.rejected_at IS NOT NULL`);
+  }
   if (supplierId) { params.push(supplierId); clauses.push(`po.supplier_id = $${params.length}`); }
   if (from) { params.push(from); clauses.push(`po.po_date >= $${params.length}`); }
   if (to) { params.push(to); clauses.push(`po.po_date <= $${params.length}`); }
   if (search) {
-    params.push(`%${search}%`);
-    clauses.push(`(po.po_number LIKE $${params.length} OR sup.company_name LIKE $${params.length} OR s.name LIKE $${params.length} OR d.name LIKE $${params.length} OR d.code LIKE $${params.length} OR po.lr_number LIKE $${params.length})`);
+    params.push(`%${String(search).trim()}%`);
+    const n = params.length;
+    // PO number, supplier, section, division, LR number, or any product / SKU on the order.
+    clauses.push(`(po.po_number LIKE $${n} OR sup.company_name LIKE $${n} OR s.name LIKE $${n} OR d.name LIKE $${n}
+      OR d.code LIKE $${n} OR po.lr_number LIKE $${n}
+      OR EXISTS (SELECT 1 FROM purchase_order_items si JOIN products sp ON sp.id = si.product_id
+                  WHERE si.po_id = po.id AND (sp.name LIKE $${n} OR sp.sku LIKE $${n})))`);
   }
-  const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
-  const limit = Math.min(100, Math.max(1, parseInt(pageSize || limitParam, 10) || 20));
-  const safePage = Math.max(1, parseInt(page, 10) || 1);
-  const offset = (safePage - 1) * limit;
-  params.push(limit, offset);
-  const { rows } = await query(
-    `SELECT po.id, po.po_number, po.version, po.po_date, po.status, po.grand_total, po.subtotal,
-            po.expected_delivery_date, po.lr_number, po.transporter_name, po.dispatch_date, po.shipment_status,
-            d.code AS division_code, d.name AS division_name,
-            dep.name AS department_name, s.name AS section_name, sup.company_name AS supplier_name,
-            (SELECT COALESCE(SUM(total_quantity),0) FROM purchase_order_items i WHERE i.po_id = po.id) AS total_quantity
-       FROM purchase_orders po
+  return { where: clauses.length ? 'WHERE ' + clauses.join(' AND ') : '', params };
+}
+
+const PO_LIST_FROM = `FROM purchase_orders po
        LEFT JOIN divisions d ON d.id = po.division_id
        LEFT JOIN departments dep ON dep.id = po.department_id
        LEFT JOIN sections s ON s.id = po.section_id
        LEFT JOIN suppliers sup ON sup.id = po.supplier_id
-       ${where} ORDER BY po.created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
-  const { rows: [{ count }] } = await query(
-    `SELECT count(*) AS count FROM purchase_orders po
-       LEFT JOIN divisions d ON d.id = po.division_id
-       LEFT JOIN departments dep ON dep.id = po.department_id
-       LEFT JOIN suppliers sup ON sup.id = po.supplier_id
-       LEFT JOIN sections s ON s.id = po.section_id ${where}`, params.slice(0, params.length - 2));
-  res.json({ data: rows, total: count, page: safePage, pageSize: limit });
+       LEFT JOIN locations loc ON loc.id = po.location_id`;
+
+const PO_LIST_COLUMNS = `po.id, po.po_number, po.version, po.po_date, po.status, po.grand_total, po.subtotal,
+            po.expected_delivery_date, po.lr_number, po.transporter_name, po.dispatch_date, po.shipment_status,
+            po.rejected_at, po.supplier_confirmed_at, po.cancelled_at,
+            d.code AS division_code, d.name AS division_name, loc.name AS location_name,
+            dep.name AS department_name, s.name AS section_name, sup.company_name AS supplier_name,
+            (SELECT COALESCE(SUM(total_quantity),0) FROM purchase_order_items i WHERE i.po_id = po.id) AS total_quantity`;
+
+function withOverdueFlag(rows) {
+  const today = businessDate();
+  return rows.map((p) => {
+    const due = p.expected_delivery_date instanceof Date
+      ? p.expected_delivery_date.toISOString().slice(0, 10) : (p.expected_delivery_date ? String(p.expected_delivery_date).slice(0, 10) : null);
+    return { ...p, is_overdue: Boolean(due && due < today && OPEN_DELIVERY_STATUSES.includes(p.status)) };
+  });
+}
+
+// ---------- GET /api/purchase-orders — list (RB-018 scoped) ----------
+r.get('/', PO_VIEW, ah(async (req, res) => {
+  const { page = 1, pageSize, limit: limitParam } = req.query;
+  const { where, params } = buildPOFilter(req);
+  const limit = Math.min(100, Math.max(1, parseInt(pageSize || limitParam, 10) || 20));
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const offset = (safePage - 1) * limit;
+  const { rows } = await query(
+    `SELECT ${PO_LIST_COLUMNS} ${PO_LIST_FROM}
+       ${where} ORDER BY po.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, limit, offset]);
+  const { rows: [{ count }] } = await query(`SELECT count(*) AS count ${PO_LIST_FROM} ${where}`, params);
+  res.json({ data: withOverdueFlag(rows), total: Number(count), page: safePage, pageSize: limit });
+}));
+
+// ---------- GET /api/purchase-orders/summary — status counts for dashboard cards ----------
+// One query for every card on the PO dashboard: counts per status, pending
+// approval, overdue, rejected drafts and the total order value (cancelled POs
+// excluded from value). Honours the same scope and non-status filters as the list.
+r.get('/summary', PO_VIEW, ah(async (req, res) => {
+  const { where, params } = buildPOFilter(req, { includeStatus: false });
+  const today = businessDate();
+  const n = params.length;
+  const { rows: [row] } = await query(
+    `SELECT COUNT(*) AS total,
+            SUM(po.status = 'draft') AS draft,
+            SUM(po.status = 'draft' AND po.rejected_at IS NOT NULL) AS rejected,
+            SUM(po.status = 'submitted') AS submitted,
+            SUM(po.status = 'under_review') AS under_review,
+            SUM(po.status IN ('submitted','under_review')) AS pending_approval,
+            SUM(po.status = 'approved') AS approved,
+            SUM(po.status = 'issued') AS issued,
+            SUM(po.status = 'partially_received') AS partially_received,
+            SUM(po.status = 'received') AS received,
+            SUM(po.status = 'closed') AS closed,
+            SUM(po.status = 'cancelled') AS cancelled,
+            SUM(po.status IN ($${n + 1}) AND po.expected_delivery_date < $${n + 2}) AS overdue,
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END), 0) AS total_value,
+            COALESCE(SUM(CASE WHEN po.status IN ($${n + 1}) THEN po.grand_total ELSE 0 END), 0) AS open_value
+       ${PO_LIST_FROM} ${where}`, [...params, OPEN_DELIVERY_STATUSES, today]);
+  const out = {};
+  for (const [k, v] of Object.entries(row)) out[k] = Number(v || 0);
+  res.json({ data: out });
 }));
 
 // ---------- POST /api/purchase-orders — create draft (§12.2 guided steps) ----------
@@ -440,10 +531,10 @@ r.post('/', requirePermission('po.create'), ah(async (req, res) => {
       const newPurchaseOrderId = newId();
       await client.query(
         `INSERT INTO purchase_orders (id, po_number, idempotency_key, po_date, division_id, department_id, section_id,
-             supplier_id, created_by, status, payment_terms, delivery_terms, tax_scheme, expected_delivery_date, remarks)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10,$11,$12,$13,$14)`,
+             supplier_id, created_by, status, payment_terms, delivery_terms, tax_scheme, expected_delivery_date, remarks, location_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10,$11,$12,$13,$14,$15)`,
         [newPurchaseOrderId, poNumber, idemKey || null, businessDate(), resolvedDivisionId, h.departmentId, h.sectionId,
-         h.supplierId, req.user.id, h.paymentTerms, h.deliveryTerms, h.taxScheme, h.expectedDeliveryDate, h.remarks]);
+         h.supplierId, req.user.id, h.paymentTerms, h.deliveryTerms, h.taxScheme, h.expectedDeliveryDate, h.remarks, h.locationId]);
       const { rows } = await client.query(`SELECT * FROM purchase_orders WHERE id = $1`, [newPurchaseOrderId]);
       const created = rows[0];
 
@@ -478,43 +569,61 @@ r.post('/', requirePermission('po.create'), ah(async (req, res) => {
 }));
 
 // ---------- GET /api/purchase-orders/export/csv — batch CSV export ----------
-r.get('/export/csv', PO_VIEW, ah(async (req, res) => {
-  const { divisionId, departmentId, sectionId, status, supplierId, search, from, to } = req.query;
+// Bulk register exports leave the system, so they need reports.export (RB-018).
+const PO_EXPORT = requirePermission('reports.export');
 
-  const clauses = []; const params = [];
-  if (!req.user.isSuperAdmin) { params.push(req.user.divisionIds); clauses.push(`po.division_id IN ($${params.length})`); }
-  if (!req.user.isSuperAdmin && (req.user.sectionIds || []).length) {
-    params.push(req.user.sectionIds);
-    clauses.push(`po.section_id IN ($${params.length})`);
-  }
-  if (divisionId) { params.push(divisionId); clauses.push(`po.division_id = $${params.length}`); }
-  if (departmentId) { params.push(departmentId); clauses.push(`po.department_id = $${params.length}`); }
-  if (sectionId) { params.push(sectionId); clauses.push(`po.section_id = $${params.length}`); }
-  if (status) { params.push(status); clauses.push(`po.status = $${params.length}`); }
-  if (supplierId) { params.push(supplierId); clauses.push(`po.supplier_id = $${params.length}`); }
-  if (from) { params.push(from); clauses.push(`po.po_date >= $${params.length}`); }
-  if (to) { params.push(to); clauses.push(`po.po_date <= $${params.length}`); }
-  if (search) {
-    params.push(`%${search}%`);
-    clauses.push(`(po.po_number LIKE $${params.length} OR sup.company_name LIKE $${params.length} OR s.name LIKE $${params.length})`);
-  }
-  const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
+async function loadPOListForExport(req) {
+  const { where, params } = buildPOFilter(req);
   const { rows } = await query(
-    `SELECT po.id, po.po_number, po.version, po.po_date, po.status, po.grand_total, po.subtotal,
-            po.expected_delivery_date, d.code AS division_code, d.name AS division_name,
-            dep.name AS department_name, s.name AS section_name, sup.company_name AS supplier_name,
-            (SELECT COALESCE(SUM(total_quantity),0) FROM purchase_order_items i WHERE i.po_id = po.id) AS total_quantity
-       FROM purchase_orders po
-       JOIN divisions d ON d.id = po.division_id
-       JOIN departments dep ON dep.id = po.department_id
-       JOIN sections s ON s.id = po.section_id
-       JOIN suppliers sup ON sup.id = po.supplier_id
-       ${where} ORDER BY po.created_at DESC LIMIT 1000`, params);
+    `SELECT ${PO_LIST_COLUMNS} ${PO_LIST_FROM} ${where} ORDER BY po.created_at DESC LIMIT 5000`, params);
+  return withOverdueFlag(rows);
+}
 
+async function auditExport(req, format, count) {
+  await logAudit(pool, {
+    userId: req.user.id, role: req.user.roles.join(','), actionType: 'export', entityType: 'purchase_order',
+    entityId: null, afterValue: { format, count, filters: req.query },
+  }).catch(() => {});
+}
+
+r.get('/export/csv', PO_VIEW, PO_EXPORT, ah(async (req, res) => {
+  const rows = await loadPOListForExport(req);
   const csv = generatePOListCsv(rows);
+  await auditExport(req, 'csv', rows.length);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="purchase_orders_${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.setHeader('Content-Disposition', `attachment; filename="purchase_orders_${businessDate()}.csv"`);
   res.send(csv);
+}));
+
+// ---------- GET /api/purchase-orders/export/xlsx — register as an Excel workbook ----------
+r.get('/export/xlsx', PO_VIEW, PO_EXPORT, ah(async (req, res) => {
+  const rows = await loadPOListForExport(req);
+  const sheet = XLSX.utils.json_to_sheet(rows.map((p) => ({
+    'PO Number': p.po_number,
+    Version: p.version,
+    'PO Date': p.po_date ? new Date(p.po_date).toISOString().slice(0, 10) : '',
+    Status: String(p.status || '').replace(/_/g, ' '),
+    Overdue: p.is_overdue ? 'Yes' : '',
+    Supplier: p.supplier_name || '',
+    Division: p.division_name || '',
+    Department: p.department_name || '',
+    Section: p.section_name || '',
+    'Delivery Location': p.location_name || '',
+    'Expected Delivery': p.expected_delivery_date ? new Date(p.expected_delivery_date).toISOString().slice(0, 10) : '',
+    'LR Number': p.lr_number || '',
+    Transporter: p.transporter_name || '',
+    Units: Number(p.total_quantity || 0),
+    Subtotal: Number(p.subtotal || 0),
+    'Grand Total': Number(p.grand_total || 0),
+  })));
+  sheet['!cols'] = [18, 8, 12, 18, 8, 30, 16, 18, 18, 18, 14, 16, 18, 8, 14, 14].map((wch) => ({ wch }));
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, 'Purchase Orders');
+  const buf = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+  await auditExport(req, 'xlsx', rows.length);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="purchase_orders_${businessDate()}.xlsx"`);
+  res.send(buf);
 }));
 
 // ---------- GET /api/purchase-orders/:id — full detail bundle ----------
@@ -528,13 +637,18 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
       `SELECT po.*, d.name AS division_name, d.code AS division_code, dep.name AS department_name,
               s.name AS section_name, s.id AS section_uuid,
               sup.company_name AS supplier_name, sup.code AS supplier_code, sup.gstin AS supplier_gstin,
-              sup.address AS supplier_address, u.full_name AS created_by_name
+              sup.address AS supplier_address, sup.contact_person AS supplier_contact_person,
+              sup.mobile AS supplier_phone, sup.email AS supplier_email,
+              loc.name AS location_name, loc.address AS location_address,
+              u.full_name AS created_by_name, cu.full_name AS cancelled_by_name
          FROM purchase_orders po
          JOIN divisions d ON d.id = po.division_id
          JOIN departments dep ON dep.id = po.department_id
          JOIN sections s ON s.id = po.section_id
          JOIN suppliers sup ON sup.id = po.supplier_id
          JOIN users u ON u.id = po.created_by
+         LEFT JOIN locations loc ON loc.id = po.location_id
+         LEFT JOIN users cu ON cu.id = po.cancelled_by
         WHERE po.id = $1`, [po.id])
   ).rows;
 
@@ -582,7 +696,13 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
        WHERE ai.po_id = $1)
      ORDER BY occurred_at`, [po.id])).rows;
 
-  res.json({ data: { ...header, items, discounts, taxes, charges, approvals, approvalActions, receipts, timeline } });
+  const internalRemarks = (await query(
+    `SELECT rm.id, rm.body, rm.created_at, u.full_name AS author_name
+       FROM purchase_order_remarks rm JOIN users u ON u.id = rm.user_id
+      WHERE rm.po_id = $1 ORDER BY rm.created_at DESC`, [po.id])).rows;
+
+  const [flagged] = withOverdueFlag([header]);
+  res.json({ data: { ...flagged, items, discounts, taxes, charges, approvals, approvalActions, receipts, timeline, internalRemarks } });
 }));
 
 // Helper to bundle all PO details + company settings for export
@@ -673,8 +793,10 @@ r.put('/:id', requirePermission('po.edit'), ah(async (req, res) => {
   assertPOScope(req, po);
   if (po.status !== 'draft') throw forbidden('RB-011: only draft POs are editable — approved/issued POs require an amendment (§14.3)');
   const h = extractHeader(req.body || {});
+  if (!h.lines?.length) throw badRequest('At least one product line is required');
   scopeDivision(req, h.divisionId || po.division_id);
   scopeSection(req, h.sectionId || po.section_id);
+  await assertHeaderValues({ query }, h);
 
   const policy = {
     gst_percent: await getSetting('gst_percent', PO_POLICY_DEFAULTS.gst_percent),
@@ -687,11 +809,11 @@ r.put('/:id', requirePermission('po.edit'), ah(async (req, res) => {
     const before = { subtotal: po.subtotal, grand_total: po.grand_total };
     await client.query(
       `UPDATE purchase_orders SET division_id=$2, department_id=$3, section_id=$4, supplier_id=$5,
-              payment_terms=$6, delivery_terms=$7, tax_scheme=$8, expected_delivery_date=$9, remarks=$10
+              payment_terms=$6, delivery_terms=$7, tax_scheme=$8, expected_delivery_date=$9, remarks=$10, location_id=$11
         WHERE id=$1`,
       [po.id, h.divisionId || po.division_id, h.departmentId || po.department_id, h.sectionId || po.section_id,
        h.supplierId || po.supplier_id, h.paymentTerms, h.deliveryTerms, h.taxScheme,
-       h.expectedDeliveryDate, h.remarks]);
+       h.expectedDeliveryDate, h.remarks, h.locationId]);
     const fresh = { ...po, ...h };
     const totals = await persistLines(client, fresh, h.lines, req, policy);
     await logAudit(client, {
@@ -737,7 +859,8 @@ r.post('/:id/submit', requirePermission('po.submit'), ah(async (req, res) => {
     const totals = await persistLines(client, po, storedLines, req, policy);
 
     await writeSnapshots(client, po.id);
-    await client.query(`UPDATE purchase_orders SET status='submitted', submitted_at=now() WHERE id=$1`, [po.id]);
+    await client.query(
+      `UPDATE purchase_orders SET status='submitted', submitted_at=now(), rejected_at=NULL, rejection_reason=NULL WHERE id=$1`, [po.id]);
 
     // Approval rule evaluation (§14.1) — configurable by value/division/dept/section/supplier/discount
     const { rows: [rule] } = await client.query(
@@ -880,7 +1003,11 @@ r.post('/:id/approval-action', requirePermission('approvals.act'), ah(async (req
 
     // rejected / send_back → back to draft for correction; instance closed, history retained
     await client.query(`UPDATE approval_instances SET resolved_at=now(), status=$2 WHERE id=$1`, [inst.id, action === 'rejected' ? 'rejected' : 'sent_back']);
-    await client.query(`UPDATE purchase_orders SET status='draft' WHERE id=$1`, [po.id]);
+    if (action === 'rejected') {
+      await client.query(`UPDATE purchase_orders SET status='draft', rejected_at=now(), rejection_reason=$2 WHERE id=$1`, [po.id, comments]);
+    } else {
+      await client.query(`UPDATE purchase_orders SET status='draft' WHERE id=$1`, [po.id]);
+    }
     await notifyUsers(client, [po.created_by], {
       eventType: action === 'rejected' ? 'po_rejected' : 'po_sent_back', entityType: 'purchase_order', entityId: po.id,
       title: `PO ${po.po_number} ${action === 'rejected' ? 'rejected' : 'sent back'}`,
@@ -970,6 +1097,165 @@ r.post('/:id/close', requirePermission('po.close'), ah(async (req, res) => {
     await logAudit(client, { userId: req.user.id, role: req.user.roles.join(','), divisionId: po.division_id, actionType: 'close', entityType: 'purchase_order', entityId: po.id, afterValue: { status: 'closed' } });
   });
   res.json({ ok: true });
+}));
+
+// ---------- POST /:id/cancel — cancel a PO that has not received goods ----------
+// Allowed while nothing has been posted against the order. An open approval
+// instance is closed as cancelled; history (approvals, audit, versions) is kept.
+const CANCELLABLE = ['draft', 'submitted', 'under_review', 'approved', 'issued'];
+r.post('/:id/cancel', requirePermission('po.cancel'), ah(async (req, res) => {
+  const reason = trimOrNull(req.body?.reason);
+  if (!reason) throw badRequest('A cancellation reason is required');
+  const po = await loadPO(req.params.id);
+  assertPOScope(req, po);
+
+  await withTransaction(async (client) => {
+    // Re-read under lock so two concurrent actions cannot both succeed.
+    const { rows: [cur] } = await client.query(`SELECT status FROM purchase_orders WHERE id=$1 FOR UPDATE`, [po.id]);
+    if (!CANCELLABLE.includes(cur.status)) {
+      throw badRequest(`A PO in status "${cur.status}" cannot be cancelled${['partially_received', 'received'].includes(cur.status) ? ' — goods have already been received; close it instead' : ''}`);
+    }
+    const { rows: [posted] } = await client.query(
+      `SELECT COUNT(*) AS n FROM receipts WHERE po_id=$1 AND status='posted'`, [po.id]);
+    if (Number(posted.n) > 0) throw badRequest('Goods have already been received against this PO — close it instead of cancelling');
+
+    await client.query(
+      `UPDATE approval_instances SET status='cancelled', resolved_at=now() WHERE po_id=$1 AND resolved_at IS NULL`, [po.id]);
+    await client.query(`UPDATE receipts SET status='cancelled' WHERE po_id=$1 AND status='draft'`, [po.id]);
+    await client.query(
+      `UPDATE purchase_orders SET status='cancelled', cancelled_at=now(), cancelled_by=$2, cancel_reason=$3 WHERE id=$1`,
+      [po.id, req.user.id, reason]);
+    await notifyUsers(client, [po.created_by], {
+      eventType: 'po_cancelled', entityType: 'purchase_order', entityId: po.id,
+      title: `PO ${po.po_number} cancelled`, body: reason,
+    });
+    await logAudit(client, {
+      userId: req.user.id, role: req.user.roles.join(','), divisionId: po.division_id, sectionId: po.section_id,
+      actionType: 'cancel', entityType: 'purchase_order', entityId: po.id,
+      beforeValue: { status: cur.status }, afterValue: { status: 'cancelled' }, reason,
+    });
+  });
+  res.json({ data: { status: 'cancelled' } });
+}));
+
+// ---------- POST /:id/duplicate — copy a PO into a new draft ----------
+// Copies header and lines (with size quantities) into a fresh draft with a new
+// PO number. Prices are recomputed on submit (RB-017), so a stale copy can never
+// be approved at old values.
+r.post('/:id/duplicate', requirePermission('po.create'), ah(async (req, res) => {
+  const po = await loadPO(req.params.id);
+  assertPOScope(req, po);
+  scopeDivision(req, po.division_id);
+
+  const created = await withTransaction(async (client) => {
+    const { rows: [div] } = await client.query(`SELECT id, code FROM divisions WHERE id=$1`, [po.division_id]);
+    const poNumber = await nextPoNumber(client, div.id, div.code);
+    const newPoId = newId();
+    await client.query(
+      `INSERT INTO purchase_orders (id, po_number, version, division_id, department_id, section_id, supplier_id,
+           created_by, po_date, status, payment_terms, delivery_terms, currency, tax_scheme, expected_delivery_date,
+           remarks, location_id, duplicated_from_id,
+           subtotal, order_discount_amount, tax_amount, charges_amount, grand_total)
+       SELECT $2, $3, 1, division_id, department_id, section_id, supplier_id,
+              $4, $5, 'draft', payment_terms, delivery_terms, currency, tax_scheme, NULL,
+              remarks, location_id, id,
+              subtotal, order_discount_amount, tax_amount, charges_amount, grand_total
+         FROM purchase_orders WHERE id = $1`,
+      [po.id, newPoId, poNumber, req.user.id, businessDate()]);
+    await client.query(
+      `INSERT INTO purchase_order_items (po_id, line_no, product_id, product_snapshot, brand_snapshot, colour_id, colour_snapshot,
+            description, purchase_price, margin_percent, margin_amount, net_value_per_unit, discount_type, discount_value, discount_amount,
+            final_value_per_unit, total_quantity, line_total)
+       SELECT $2, line_no, product_id, product_snapshot, brand_snapshot, colour_id, colour_snapshot,
+            description, purchase_price, margin_percent, margin_amount, net_value_per_unit, discount_type, discount_value, discount_amount,
+            final_value_per_unit, total_quantity, line_total
+         FROM purchase_order_items WHERE po_id = $1`, [po.id, newPoId]);
+    await client.query(
+      `INSERT INTO purchase_order_quantities (po_item_id, size_id, size_label, quantity)
+       SELECT n.id, q.size_id, q.size_label, q.quantity
+         FROM purchase_order_quantities q
+         JOIN purchase_order_items o ON o.id = q.po_item_id AND o.po_id = $1
+         JOIN purchase_order_items n ON n.po_id = $2 AND n.line_no = o.line_no`, [po.id, newPoId]);
+    // Line taxes point at line items: remap each to the copied line with the same line_no.
+    await client.query(
+      `INSERT INTO purchase_order_taxes (po_id, po_item_id, tax_name, rate, taxable_base, tax_amount)
+       SELECT $2, n.id, t.tax_name, t.rate, t.taxable_base, t.tax_amount
+         FROM purchase_order_taxes t
+         LEFT JOIN purchase_order_items o ON o.id = t.po_item_id
+         LEFT JOIN purchase_order_items n ON n.po_id = $2 AND n.line_no = o.line_no
+        WHERE t.po_id = $1`, [po.id, newPoId]);
+    await client.query(
+      `INSERT INTO purchase_order_charges (po_id, charge_type, description, amount, is_supplier_billed)
+       SELECT $2, charge_type, description, amount, is_supplier_billed FROM purchase_order_charges WHERE po_id = $1`,
+      [po.id, newPoId]);
+    await client.query(
+      `INSERT INTO purchase_order_discounts (po_id, discount_type, discount_value, discount_amount, reason)
+       SELECT $2, discount_type, discount_value, discount_amount, reason FROM purchase_order_discounts WHERE po_id = $1`,
+      [po.id, newPoId]);
+    await logAudit(client, {
+      userId: req.user.id, role: req.user.roles.join(','), divisionId: po.division_id, sectionId: po.section_id,
+      actionType: 'create', entityType: 'purchase_order', entityId: newPoId,
+      afterValue: { po_number: poNumber, duplicatedFrom: po.po_number },
+    });
+    const { rows: [fresh] } = await client.query(`SELECT * FROM purchase_orders WHERE id=$1`, [newPoId]);
+    return fresh;
+  });
+  res.status(201).json({ data: created });
+}));
+
+// ---------- POST /:id/supplier-confirmation — supplier acknowledged the issued PO ----------
+r.post('/:id/supplier-confirmation', requirePermission('po.issue'), ah(async (req, res) => {
+  const po = await loadPO(req.params.id);
+  assertPOScope(req, po);
+  if (!['issued', 'partially_received'].includes(po.status)) {
+    throw badRequest(`Supplier confirmation is recorded after the PO is sent (current: ${po.status})`);
+  }
+  const reference = trimOrNull(req.body?.reference);
+  if (reference && reference.length > 100) throw badRequest('Supplier reference must be at most 100 characters');
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE purchase_orders SET supplier_confirmed_at = COALESCE(supplier_confirmed_at, now()), supplier_reference = $2 WHERE id=$1`,
+      [po.id, reference]);
+    await logAudit(client, {
+      userId: req.user.id, role: req.user.roles.join(','), divisionId: po.division_id, sectionId: po.section_id,
+      actionType: 'supplier_confirmed', entityType: 'purchase_order', entityId: po.id, afterValue: { reference },
+    });
+  });
+  const { rows: [fresh] } = await query(
+    `SELECT supplier_confirmed_at, supplier_reference FROM purchase_orders WHERE id=$1`, [po.id]);
+  res.json({ data: fresh });
+}));
+
+// ---------- GET/POST /:id/remarks — internal remarks (never on the supplier copy) ----------
+r.get('/:id/remarks', PO_VIEW, ah(async (req, res) => {
+  const po = await loadPO(req.params.id);
+  assertPOScope(req, po);
+  const { rows } = await query(
+    `SELECT rm.id, rm.body, rm.created_at, u.full_name AS author_name
+       FROM purchase_order_remarks rm JOIN users u ON u.id = rm.user_id
+      WHERE rm.po_id = $1 ORDER BY rm.created_at DESC`, [po.id]);
+  res.json({ data: rows });
+}));
+
+r.post('/:id/remarks', PO_VIEW, ah(async (req, res) => {
+  const body = trimOrNull(req.body?.body);
+  if (!body) throw badRequest('Remark text is required');
+  if (body.length > 4000) throw badRequest('Remark must be at most 4000 characters');
+  const po = await loadPO(req.params.id);
+  assertPOScope(req, po);
+  const id = newId();
+  await withTransaction(async (client) => {
+    await client.query(`INSERT INTO purchase_order_remarks (id, po_id, user_id, body) VALUES ($1,$2,$3,$4)`,
+      [id, po.id, req.user.id, body]);
+    await logAudit(client, {
+      userId: req.user.id, role: req.user.roles.join(','), divisionId: po.division_id, sectionId: po.section_id,
+      actionType: 'remark', entityType: 'purchase_order', entityId: po.id, afterValue: { remarkId: id },
+    });
+  });
+  const { rows: [row] } = await query(
+    `SELECT rm.id, rm.body, rm.created_at, u.full_name AS author_name
+       FROM purchase_order_remarks rm JOIN users u ON u.id = rm.user_id WHERE rm.id = $1`, [id]);
+  res.status(201).json({ data: row });
 }));
 
 // ---------- GET /:id/versions — amendment chain (§14.3, AU-02) ----------

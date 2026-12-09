@@ -9,8 +9,8 @@
  * Guarantees
  *   * Applied versions are recorded in `schema_migrations` with a SHA-256 checksum.
  *     An already-applied file whose contents changed is refused (write a new migration).
- *   * Additive and idempotent: CREATE TABLE IF NOT EXISTS; "-- @fk table.name" and
- *     "-- @column table.col" markers skip foreign keys / columns that already exist.
+ *   * Additive and idempotent: CREATE TABLE IF NOT EXISTS; "-- @fk table.name",
+ *     "-- @column table.col" and "-- @index table.name" markers skip foreign keys / columns that already exist.
  *   * Never drops or truncates tables holding data. Files whose header contains
  *     "@optional" (e.g. the audit-log triggers, which need extra privileges) are
  *     reported and skipped on failure instead of aborting the run.
@@ -37,7 +37,7 @@ export function splitStatements(sqlText) {
   const lines = sqlText.replace(/\r\n/g, '\n').split('\n');
   for (const line of lines) {
     if (!q && !cur.trim()) {
-      const m = line.match(/^--\s*@(fk|column)\s+([a-z0-9_]+)\.([a-z0-9_]+)\s*$/i);
+      const m = line.match(/^--\s*@(fk|column|index)\s+([a-z0-9_]+)\.([a-z0-9_]+)\s*$/i);
       if (m) { markers.push({ kind: m[1].toLowerCase(), table: m[2], name: m[3] }); continue; }
       if (/^\s*--/.test(line) || !line.trim()) continue;
     }
@@ -65,6 +65,12 @@ async function exists(conn, db, marker) {
       [db, marker.table, marker.name]);
     return r.length > 0;
   }
+  if (marker.kind === 'index') {
+    const [r] = await conn.query(
+      'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1',
+      [db, marker.table, marker.name]);
+    return r.length > 0;
+  }
   const [r] = await conn.query(
     'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
     [db, marker.table, marker.name]);
@@ -79,7 +85,7 @@ async function main() {
     let admin;
     try {
       admin = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, ssl: cfg.ssl });
-      await admin.query(`CREATE DATABASE IF NOT EXISTS \`${cfg.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`);
+      await admin.query(`CREATE DATABASE IF NOT EXISTS \`${cfg.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
       console.log(`Database ${cfg.database} is present.`);
     } catch (e) {
       if (e.code === 'ER_DBACCESS_DENIED_ERROR' || e.code === 'ER_ACCESS_DENIED_ERROR') {
@@ -109,7 +115,7 @@ async function main() {
       checksum CHAR(64) NOT NULL,
       applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
       duration_ms INT NOT NULL DEFAULT 0
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   const [appliedRows] = await conn.query('SELECT version, checksum FROM schema_migrations');
   const applied = new Map(appliedRows.map((r) => [r.version, r.checksum]));
 

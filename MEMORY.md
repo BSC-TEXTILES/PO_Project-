@@ -68,6 +68,28 @@
 - **Root Cause**: `receipts.js` read the receipt row, called `postReceipt()` (which sets `status='posted'` and reconciles the PO), then returned the row it had read **before** the update.
 - **Resolution**: the row is re-read after `postReceipt()` and that saved row is returned (`backend/src/routes/receipts.js`). Verified: `POST /api/receipts` now answers `status: "posted"`, stock goes `0 → 5`, and the PO moves to `received`.
 
+### 1.13 Every PO Rejection / Send-Back Failed (approval_instances enum)
+- **Problem**: `POST /api/purchase-orders/:id/approval-action` with `rejected` or `send_back` returned 500 and rolled back.
+- **Root Cause**: `approval_instances.status` was declared with the PO status list, which has no `rejected` / `sent_back`; the engine writes those values. Strict SQL mode → `ERROR 1265 Data truncated`. On non-strict servers the value was silently stored as `''`.
+- **Resolution**: migration `010_po_operations.sql` extends the enum and repairs `''` rows from the last approval action. Covered by `backend/tests/po-lifecycle.e2e.mjs`.
+- **Invariant**: when code writes a new value into an ENUM column, the migration that adds the value must ship with it.
+
+### 1.14 PO Operations Added (cancel, duplicate, supplier confirmation, remarks, summary, Excel)
+- `POST /:id/cancel`, `/:id/duplicate`, `/:id/supplier-confirmation`, `GET|POST /:id/remarks`, `GET /summary`, `GET /export/xlsx` — see API.md §2. The e2e suite already called `/cancel` for cleanup before the route existed (it silently 404'd).
+- The register filter is one helper (`buildPOFilter`) shared by list, summary and exports — change filters there only.
+- PO detail returns internal remarks as **`internalRemarks`**: the header already has a `remarks` text column; reusing that key crashed the detail page (React error #31) and would have loaded an array into the edit form.
+- Duplicating copies `purchase_order_taxes.po_item_id` remapped by `line_no`; never copy child rows with their old foreign keys.
+
+### 1.15 Other Fixes (December 2026)
+- **Duplicate root categories**: unique index ignored `NULL` parents; create/update now check with `parent_category_id <=> ?` and return 409.
+- **PO edit**: department fell back to `departments[0]` when no collection was re-picked (moved the PO to another department); an edit with an empty `lines` array wiped all lines; payment terms / location were not validated (raw 500). All fixed; `locationId`, `paymentTerms`, `deliveryTerms` now saved.
+- **Double PO on retry**: the create form sent no `idempotencyKey`; a retry after a failed submit created a second PO. The form now sends one key per session and switches to PUT after the first save.
+- **PO attachments**: list/upload had no permission check (any authenticated user in the division); delete checked a non-existent `po.approve`. Now `po.view` / working-role permissions / `approvals.act`.
+- **Reports**: cancelled POs were added into total purchase value; brand-wise status counts summed per line (a 3-line PO counted 3×), `rejected_pos` compared against a status that never exists, and pending value multiplied the PO total per line. All corrected; dashboard total now equals the PO summary.
+- **Register KPI "In Progress"** card filtered to `issued` only; dashboard "Received & Closed" link excluded closed. Cards now use multi-status filters.
+- **Install-app modal** blocked every page load in Chrome/Edge; it now shows once per browser.
+- **Migrator** created the DB and `schema_migrations` with `utf8mb4_0900_ai_ci` (MariaDB-incompatible) — now `utf8mb4_unicode_ci`. `@index table.name` marker added to both migrators.
+
 ---
 
 ## 2. Core Architectural Invariants (DO NOT VIOLATE)

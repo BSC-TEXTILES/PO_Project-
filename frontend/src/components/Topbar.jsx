@@ -68,6 +68,9 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
   const [toast, setToast] = useState(null);
   const [theme, setTheme] = useState(() => localStorage.getItem('poms_theme') || 'light');
   const [installPrompt, setInstallPrompt] = useState(null);
+  // The install suggestion pops up once per browser; afterwards only the
+  // topbar "Install App" button remains (no blocking modal on every page load).
+  const [showInstallModal, setShowInstallModal] = useState(false);
   const [availableLocations, setAvailableLocations] = useState(LOCATIONS);
   const boxRef = useRef(null);
   const searchRef = useRef(null);
@@ -101,6 +104,12 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
     const handleInstallPrompt = (e) => {
       e.preventDefault();
       setInstallPrompt(e);
+      try {
+        if (!localStorage.getItem('poms_install_prompt_seen')) {
+          setShowInstallModal(true);
+          localStorage.setItem('poms_install_prompt_seen', '1');
+        }
+      } catch { /* storage unavailable: never nag */ }
     };
     window.addEventListener('beforeinstallprompt', handleInstallPrompt);
     return () => window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
@@ -110,6 +119,7 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
     if (!installPrompt) return;
     installPrompt.prompt();
     const { outcome } = await installPrompt.userChoice;
+    setShowInstallModal(false);
     if (outcome === 'accepted') setInstallPrompt(null);
   }
 
@@ -230,7 +240,7 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
     api.get('/search', { params: { q: debouncedQuery.trim() } })
       .then((r) => {
         if (active) {
-          setResults(r.data.data || { purchaseOrders: [], products: [], suppliers: [], users: [] });
+          setResults(r.data.data || { purchaseOrders: [], products: [], suppliers: [], locations: [], users: [] });
           setOpenMenu('search');
         }
       })
@@ -244,6 +254,9 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
     if (kind === 'po') navigate(`/purchase-orders/${item.id}`);
     if (kind === 'product') navigate(hasPermission('products.view') ? `/products/${item.id}` : `/catalogue?q=${encodeURIComponent(item.sku)}`);
     if (kind === 'user' && hasPermission('users.manage')) navigate('/users');
+    if (kind === 'supplier') navigate(`/purchase-orders?supplierId=${encodeURIComponent(item.id)}`);
+    if (kind === 'location') navigate('/locations');
+    if (kind === 'allPos') navigate(`/purchase-orders?search=${encodeURIComponent(item)}`);
   }
 
   async function markAll() {
@@ -328,11 +341,16 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
             <div className="drop-section">Purchase Orders</div>
             {(r.purchaseOrders || []).map((p) => (
               <button key={p.id} className="drop-item" onClick={() => goSearch(p, 'po')}>
-                <Icon name="po" size={15} /> <span><strong>{p.po_number}</strong> · {p.supplier || '—'} · {p.division || '—'}</span>
+                <Icon name="po" size={15} /> <span><strong>{p.po_number}</strong> · {p.supplier || '—'} · {p.division || '—'}{p.location ? ` · ${p.location}` : ''}{p.lr_number ? ` · LR ${p.lr_number}` : ''}</span>
                 <span className={`right chip st-${p.status || ''}`}>{(p.status || '').replace(/_/g, ' ')}</span>
               </button>
             ))}
             {!(r.purchaseOrders || []).length && <div className="drop-empty">No matching POs</div>}
+            {(r.purchaseOrders || []).length >= 8 && (
+              <button className="drop-item" onClick={() => goSearch(debouncedQuery.trim(), 'allPos')}>
+                <Icon name="search" size={15} /> <span>See all matching purchase orders →</span>
+              </button>
+            )}
             <div className="drop-section">Products</div>
             {(r.products || []).map((p) => (
               <button key={p.id} className="drop-item" onClick={() => goSearch(p, 'product')}>
@@ -343,7 +361,15 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
             {!(r.products || []).length && <div className="drop-empty">No matching products</div>}
             {!!(r.suppliers || []).length && <div className="drop-section">Suppliers</div>}
             {(r.suppliers || []).map((s) => (
-              <div key={s.id} className="drop-item static"><Icon name="building" size={15} /> <span>{s.company_name}</span></div>
+              <button key={s.id} className="drop-item" onClick={() => goSearch(s, 'supplier')} title="Show this supplier's purchase orders">
+                <Icon name="building" size={15} /> <span>{s.company_name}</span> <span className="right muted mono">{s.code}</span>
+              </button>
+            ))}
+            {!!(r.locations || []).length && <div className="drop-section">Locations</div>}
+            {(r.locations || []).map((l) => (
+              <button key={l.id} className="drop-item" onClick={() => goSearch(l, 'location')}>
+                <Icon name="building" size={15} /> <span>{l.name}{l.city ? ` · ${l.city}` : ''}</span> <span className="right muted mono">{l.code}</span>
+              </button>
             ))}
             {canSearchUsers && !!(r.users || []).length && <div className="drop-section">Users</div>}
             {canSearchUsers && (r.users || []).map((u) => (
@@ -575,8 +601,8 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
       )}
 
       {/* App Install Popup */}
-      {installPrompt && (
-        <Modal title="Get the BSC Exclusive App" onClose={() => setInstallPrompt(null)} maxWidth={400}>
+      {installPrompt && showInstallModal && (
+        <Modal title="Get the BSC Exclusive App" onClose={() => setShowInstallModal(false)} maxWidth={400}>
           <div style={{ textAlign: 'center', padding: '20px 0' }}>
             <img src="/bsc-logo.png" alt="BSC" style={{ width: 64, height: 64, marginBottom: 16 }} />
             <h3 style={{ margin: '0 0 10px', fontSize: 20 }}>Install the Web App</h3>
@@ -586,7 +612,7 @@ export default function Topbar({ collapsed, onToggle, onOpenMobile }) {
             <button className="btn accent" style={{ width: '100%', padding: 14, fontSize: 16, fontWeight: 600 }} onClick={handleInstallApp}>
               Download App Now
             </button>
-            <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => setInstallPrompt(null)}>
+            <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => setShowInstallModal(false)}>
               Continue in Browser
             </button>
           </div>

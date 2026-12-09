@@ -35,6 +35,10 @@ const SECTIONS = [
     label: 'Orders',
     items: [
       { to: '/purchase-orders', label: 'Purchase Orders', icon: 'po', permission: 'po.view' },
+      { to: '/purchase-orders/new', label: 'Create Purchase Order', icon: 'plus', permission: 'po.create' },
+      { to: '/approvals', label: 'Pending Approvals', icon: 'approvals', permission: 'approvals.view' },
+      { to: '/receipts', label: 'Goods Receiving', icon: 'receipts', permission: 'receipt.view' },
+      { to: '/suppliers', label: 'Suppliers', icon: 'building', permission: 'masters.view' },
       { to: '/calendar', label: 'PO Calendar', icon: 'calendar', permission: 'calendar.view' },
     ],
   },

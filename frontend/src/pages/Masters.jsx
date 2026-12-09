@@ -6,10 +6,10 @@ import { Field } from '../components/DataTable.jsx';
 
 const TABS = ['Departments', 'Sections', 'Brands', 'Products', 'Colours', 'Suppliers'];
 
-export default function Masters() {
+export default function Masters({ initialTab }) {
   const { hasPermission } = useAuth();
   const canManage = hasPermission('masters.manage');
-  const [tab, setTab] = useState('Sections');
+  const [tab, setTab] = useState(TABS.includes(initialTab) ? initialTab : 'Sections');
   const [rows, setRows] = useState([]);
   const [refs, setRefs] = useState({ departments: [], sizeMethods: [], divisions: [], sections: [], brands: [] });
   const [error, setError] = useState('');

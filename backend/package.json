@@ -17,7 +17,10 @@
     "check": "node --check src/server.js && node --check src/app.js",
     "test": "node --test tests/unit.test.mjs tests/db.test.mjs tests/lr_tracking.test.mjs tests/dashboard.test.mjs",
     "test:http": "node --test tests/http-readonly.test.mjs",
-    "test:roles": "node tests/role-dashboards.e2e.mjs"
+    "test:roles": "node tests/role-dashboards.e2e.mjs",
+    "test:po": "node tests/po-lifecycle.e2e.mjs",
+    "test:crud": "node tests/crud.e2e.mjs",
+    "test:sweep": "node tests/api-sweep.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

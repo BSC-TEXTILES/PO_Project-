@@ -108,6 +108,50 @@ function AttachmentsPanel({ poId, onChanged }) {
   );
 }
 
+// Internal remarks — team notes on the order, never printed on the supplier copy.
+function RemarksPanel({ poId, initial }) {
+  const [list, setList] = useState(initial || []);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setList(initial || []); }, [initial]);
+
+  async function add(e) {
+    e.preventDefault();
+    if (!text.trim() || busy) return;
+    setBusy(true); setError('');
+    try {
+      const { data } = await api.post(`/purchase-orders/${poId}/remarks`, { body: text.trim() });
+      setList((l) => [data.data, ...l]);
+      setText('');
+    } catch (err) { setError(errMessage(err)); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="panel grow" style={{ minWidth: 300 }}>
+      <h3>Internal remarks</h3>
+      <form onSubmit={add} className="row" style={{ alignItems: 'flex-start', marginBottom: 10 }}>
+        <textarea className="grow" rows={2} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="Add a note for the team (not shown to the supplier)…" aria-label="New internal remark" />
+        <button className="btn primary sm" disabled={busy || !text.trim()} type="submit">{busy ? 'Saving…' : 'Add remark'}</button>
+      </form>
+      {error && <div className="alert error">{error}</div>}
+      <ul className="timeline">
+        {list.map((r) => (
+          <li key={r.id}>
+            <div className="t-time">{new Date(r.created_at).toLocaleString('en-IN')} — {r.author_name}</div>
+            <div style={{ whiteSpace: 'pre-wrap' }}>{r.body}</div>
+          </li>
+        ))}
+        {!list.length && <li className="muted">No remarks yet.</li>}
+      </ul>
+    </div>
+  );
+}
+
+const PAYMENT_TERMS = { advance: 'Advance', net_30: 'Net 30 days', net_60: 'Net 60 days', against_delivery: 'Against delivery', custom: 'Custom' };
+const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+
 export default function PODetails() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -119,6 +163,8 @@ export default function PODetails() {
   const [actModal, setActModal] = useState(null); // action string
   const [comments, setComments] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [modal, setModal] = useState(null); // 'cancel' | 'confirm'
 
   const load = useCallback(() => {
     api.get(`/purchase-orders/${id}`).then((r) => setPo(r.data.data || null)).catch((e) => setError(errMessage(e)));
@@ -135,12 +181,37 @@ export default function PODetails() {
     } catch (e) { setError(errMessage(e)); } finally { setBusy(false); }
   }
 
-  async function lifecycle(endpoint, successMsg) {
+  async function lifecycle(endpoint, successMsg, confirmText) {
+    if (confirmText && !window.confirm(confirmText)) return;
     setBusy(true); setError('');
     try {
       const { data } = await api.post(`/purchase-orders/${id}/${endpoint}`);
       setNotice(successMsg);
       if (endpoint === 'amend' && data.data?.amendmentId) { navigate(`/purchase-orders/new?edit=${data.data.amendmentId}`); return; }
+      load();
+    } catch (e) { setError(errMessage(e)); } finally { setBusy(false); }
+  }
+
+  async function duplicate() {
+    if (!window.confirm(`Create a new draft copy of ${po.po_number}?`)) return;
+    setBusy(true); setError('');
+    try {
+      const { data } = await api.post(`/purchase-orders/${id}/duplicate`);
+      navigate(`/purchase-orders/new?edit=${data.data.id}`, { state: { notice: `Draft ${data.data.po_number} created from ${po.po_number}.` } });
+    } catch (e) { setError(errMessage(e)); } finally { setBusy(false); }
+  }
+
+  async function submitModal() {
+    setBusy(true); setError('');
+    try {
+      if (modal === 'cancel') {
+        await api.post(`/purchase-orders/${id}/cancel`, { reason: reason.trim() });
+        setNotice('Purchase order cancelled.');
+      } else if (modal === 'confirm') {
+        await api.post(`/purchase-orders/${id}/supplier-confirmation`, { reference: reason.trim() || undefined });
+        setNotice('Supplier confirmation recorded.');
+      }
+      setModal(null); setReason('');
       load();
     } catch (e) { setError(errMessage(e)); } finally { setBusy(false); }
   }
@@ -175,13 +246,23 @@ export default function PODetails() {
   const qtyDisplay = (q) => Object.values(q || {}).map((x) => `${x.sizeLabel}:${x.quantity}`).join(' · ');
   const canAct = ['submitted', 'under_review'].includes(po.status) && hasPermission('approvals.act');
   const openInstance = po.approvals?.find((a) => !a.resolved_at);
+  const canCancel = ['draft', 'submitted', 'under_review', 'approved', 'issued'].includes(po.status) && hasPermission('po.cancel');
+  const awaitingGoods = ['issued', 'partially_received'].includes(po.status);
 
   return (
     <div className="page">
+      <nav className="breadcrumbs" aria-label="Breadcrumb">
+        <button type="button" className="btn ghost sm" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/purchase-orders'))}>
+          ← Back
+        </button>
+        <Link to="/dashboard">Dashboard</Link> <span>/</span> <Link to="/purchase-orders">Purchase Orders</Link> <span>/</span> <strong>{po.po_number}</strong>
+      </nav>
       <div className="row" style={{ alignItems: 'baseline' }}>
         <h1 className="page-title mono">{po.po_number}</h1>
         <span className="muted">v{po.version}</span>
         <StatusChip status={po.status} />
+        {po.is_overdue && <span className="chip st-overdue">Overdue</span>}
+        {po.status === 'draft' && po.rejected_at && <span className="chip st-rejected">Rejected</span>}
         <div className="right row" style={{ gap: 8 }}>
           <ShareMenu po={po} label="Share & Export" />
           <button className="btn sm" disabled={busy} onClick={() => downloadExport('pdf')} title="Download branded Purchase Order PDF">
@@ -199,8 +280,15 @@ export default function PODetails() {
 
       {notice && <div className="alert ok">{notice}</div>}
       {error && <div className="alert error">{error}</div>}
+      {po.status === 'draft' && po.rejected_at && (
+        <div className="alert error">Rejected on {new Date(po.rejected_at).toLocaleString('en-IN')}{po.rejection_reason ? ` — “${po.rejection_reason}”` : ''}. Correct the draft and submit it again.</div>
+      )}
+      {po.status === 'cancelled' && (
+        <div className="alert error">Cancelled{po.cancelled_by_name ? ` by ${po.cancelled_by_name}` : ''}{po.cancelled_at ? ` on ${new Date(po.cancelled_at).toLocaleString('en-IN')}` : ''}{po.cancel_reason ? ` — “${po.cancel_reason}”` : ''}.</div>
+      )}
+      {po.is_overdue && <div className="alert warn">Delivery is overdue — expected by {fmtDate(po.expected_delivery_date)}.</div>}
 
-      <div className="row" style={{ marginBottom: 14 }}>
+      <div className="row po-actions" style={{ marginBottom: 14 }}>
         {po.status === 'draft' && hasPermission('po.submit') && <button className="btn accent" disabled={busy} onClick={() => lifecycle('submit', 'PO submitted for approval.')}>Submit for approval</button>}
         {po.status === 'draft' && hasPermission('po.edit') && <Link className="btn" to={`/purchase-orders/new?edit=${po.id}`}>Edit draft</Link>}
         {canAct && <button className="btn ok" disabled={busy} onClick={() => { setComments(''); setActModal('approved'); }}>Approve</button>}
@@ -208,9 +296,14 @@ export default function PODetails() {
         {canAct && <button className="btn" disabled={busy} onClick={() => { setComments(''); setActModal('send_back'); }}>Send Back</button>}
         {canAct && <button className="btn" disabled={busy} onClick={() => { setComments(''); setActModal('hold'); }}>Hold</button>}
         {canAct && openInstance?.rule_id && <button className="btn" disabled={busy} onClick={() => doAction('escalated')}>Escalate</button>}
-        {po.status === 'approved' && hasPermission('po.issue') && <button className="btn primary" disabled={busy} onClick={() => lifecycle('issue', 'PO issued to supplier.')}>Issue PO</button>}
+        {po.status === 'approved' && hasPermission('po.issue') && <button className="btn primary" disabled={busy} onClick={() => lifecycle('issue', 'PO sent to supplier.', `Send ${po.po_number} to the supplier? The PO becomes final; later changes need an amendment.`)}>Send to Supplier</button>}
+        {awaitingGoods && !po.supplier_confirmed_at && hasPermission('po.issue') && <button className="btn" disabled={busy} onClick={() => { setReason(''); setModal('confirm'); }}>Supplier Confirmed</button>}
+        {awaitingGoods && hasPermission('receipt.create') && <Link className="btn ok" to={`/receipts?poId=${po.id}`}>Receive Goods</Link>}
+        {po.lr_number && <Link className="btn" to={`/lr-tracking/track?q=${encodeURIComponent(po.lr_number)}`}>Track Shipment</Link>}
         {['approved', 'issued', 'partially_received'].includes(po.status) && hasPermission('po.amend') && <button className="btn" disabled={busy} onClick={() => lifecycle('amend', 'Amendment draft created.')}>Amend (new version)</button>}
-        {['issued', 'partially_received', 'received'].includes(po.status) && hasPermission('po.close') && <button className="btn" disabled={busy} onClick={() => lifecycle('close', 'PO closed.')}>Close PO</button>}
+        {['issued', 'partially_received', 'received'].includes(po.status) && hasPermission('po.close') && <button className="btn" disabled={busy} onClick={() => lifecycle('close', 'PO closed.', `Close ${po.po_number}? No further goods can be received against it.`)}>Close PO</button>}
+        {hasPermission('po.create') && <button className="btn" disabled={busy} onClick={duplicate} title="Copy this order into a new draft">Duplicate</button>}
+        {canCancel && <button className="btn danger" disabled={busy} onClick={() => { setReason(''); setModal('cancel'); }}>Cancel PO</button>}
       </div>
 
       <div className="row">
@@ -220,11 +313,17 @@ export default function PODetails() {
             <tbody>
               <tr><td className="muted">Supplier</td><td>{po.supplier_name} <span className="mono muted">({po.supplier_code})</span></td></tr>
               <tr><td className="muted">GSTIN</td><td className="mono">{po.supplier_gstin || '—'}</td></tr>
+              <tr><td className="muted">Supplier contact</td><td>{[po.supplier_contact_person, po.supplier_phone, po.supplier_email].filter(Boolean).join(' · ') || '—'}</td></tr>
               <tr><td className="muted">Division / Department</td><td>{po.division_name} / {po.department_name}</td></tr>
               <tr><td className="muted">Section</td><td>{po.section_name}</td></tr>
               <tr><td className="muted">PO date</td><td>{po.po_date ? new Date(po.po_date).toLocaleDateString("en-IN", { day: '2-digit', month: 'short', year: 'numeric' }) : "—"}</td></tr>
               <tr><td className="muted">Expected delivery</td><td>{po.expected_delivery_date ? new Date(po.expected_delivery_date).toLocaleDateString("en-IN", { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td></tr>
-              <tr><td className="muted">Tax scheme</td><td>{po.tax_scheme}</td></tr>
+              <tr><td className="muted">Delivery location</td><td>{po.location_name || '—'}{po.location_address ? <div className="muted">{po.location_address}</div> : null}</td></tr>
+              <tr><td className="muted">Payment terms</td><td>{PAYMENT_TERMS[po.payment_terms] || po.payment_terms || '—'}</td></tr>
+              <tr><td className="muted">Delivery terms</td><td>{po.delivery_terms || '—'}</td></tr>
+              <tr><td className="muted">Tax scheme</td><td>{po.tax_scheme || '—'}</td></tr>
+              <tr><td className="muted">Supplier confirmation</td><td>{po.supplier_confirmed_at ? `${new Date(po.supplier_confirmed_at).toLocaleString('en-IN')}${po.supplier_reference ? ` · ref ${po.supplier_reference}` : ''}` : '—'}</td></tr>
+              <tr><td className="muted">Shipment</td><td>{po.lr_number ? `LR ${po.lr_number}${po.transporter_name ? ` · ${po.transporter_name}` : ''}${po.dispatch_date ? ` · dispatched ${fmtDate(po.dispatch_date)}` : ''}${po.shipment_status ? ` · ${String(po.shipment_status).replace(/_/g, ' ')}` : ''}` : 'No LR recorded yet'}</td></tr>
               <tr><td className="muted">Remarks</td><td>{po.remarks || '—'}</td></tr>
               {po.qr_code && (
                 <tr>
@@ -329,7 +428,29 @@ export default function PODetails() {
         </div>
       </div>
 
+      <div className="row">
+        <RemarksPanel poId={po.id} initial={po.internalRemarks} />
+      </div>
+
       <AttachmentsPanel poId={po.id} />
+
+      {modal && (
+        <Modal title={modal === 'cancel' ? `Cancel ${po.po_number}` : `Supplier confirmation — ${po.po_number}`} onClose={() => setModal(null)}>
+          {modal === 'cancel' && <p className="muted" style={{ marginTop: 0 }}>Cancelling stops this order. The history stays on record. A reason is required.</p>}
+          <label className="field">
+            <span className="field-label">{modal === 'cancel' ? 'Reason for cancellation' : 'Supplier order / reference number (optional)'}</span>
+            {modal === 'cancel'
+              ? <textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+              : <input value={reason} maxLength={100} onChange={(e) => setReason(e.target.value)} autoFocus />}
+          </label>
+          <div className="row">
+            <button className={`btn ${modal === 'cancel' ? 'danger' : 'primary'}`} disabled={busy || (modal === 'cancel' && !reason.trim())} onClick={submitModal}>
+              {modal === 'cancel' ? 'Cancel purchase order' : 'Record confirmation'}
+            </button>
+            <button className="btn" onClick={() => setModal(null)}>Back</button>
+          </div>
+        </Modal>
+      )}
 
       {actModal && (
         <Modal title={`${actModal.replace(/_/g, ' ')} — ${po.po_number}`} onClose={() => setActModal(null)}>

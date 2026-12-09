@@ -121,7 +121,7 @@ const loaders = {
   async po_summary(req) {
     const { params, W } = await poScope(req);
     const { rows: [k] } = await query(
-      `SELECT COUNT(*) AS total, COALESCE(SUM(po.grand_total),0) AS value,
+      `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value,
               SUM(po.status = 'draft') AS draft,
               SUM(po.status IN ('submitted','under_review')) AS pending_approval,
               SUM(po.status = 'approved') AS approved,
@@ -155,7 +155,7 @@ const loaders = {
   async pending_approvals(req) {
     const { params, W } = await poScope(req, { dates: false });
     const { rows: [t] } = await query(
-      `SELECT COUNT(*) AS n, COALESCE(SUM(po.grand_total),0) AS value
+      `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value
          FROM purchase_orders po WHERE ${W} AND po.status IN ('submitted','under_review')`, params);
     // "Awaiting me": the open approval level is assigned to one of my roles or to me.
     const p2 = [...params];
@@ -284,7 +284,7 @@ const loaders = {
     const start = new Date(Date.UTC(now.getUTCFullYear() - 1, 0, 1)).toISOString().slice(0, 10); // Jan 1 last year
     params.push(start);
     const { rows } = await query(
-      `SELECT DATE_FORMAT(po.po_date, '%Y-%m') AS ym, COUNT(*) AS orders, COALESCE(SUM(po.grand_total),0) AS value
+      `SELECT DATE_FORMAT(po.po_date, '%Y-%m') AS ym, COUNT(*) AS orders, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value
          FROM purchase_orders po WHERE ${W} AND po.status <> 'cancelled' AND po.po_date >= $${params.length}
         GROUP BY ym`, params);
     const map = new Map(rows.map((x) => [x.ym, { orders: num(x.orders), value: num(x.value) }]));
@@ -328,7 +328,7 @@ const loaders = {
   async location_breakdown(req) {
     const { params, W } = await poScope(req);
     const { rows } = await query(
-      `SELECT d.id, d.code, d.name, COUNT(*) AS orders, COALESCE(SUM(po.grand_total),0) AS value,
+      `SELECT d.id, d.code, d.name, COUNT(*) AS orders, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value,
               SUM(po.status IN ('submitted','under_review')) AS pending,
               SUM(po.status IN ('received','closed')) AS completed
          FROM purchase_orders po JOIN divisions d ON d.id = po.division_id

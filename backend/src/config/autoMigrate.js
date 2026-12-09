@@ -49,7 +49,7 @@ function splitStatements(sqlText) {
   const lines = sqlText.replace(/\r\n/g, '\n').split('\n');
   for (const line of lines) {
     if (!q && !cur.trim()) {
-      const m = line.match(/^--\s*@(fk|column)\s+([a-z0-9_]+)\.([a-z0-9_]+)\s*$/i);
+      const m = line.match(/^--\s*@(fk|column|index)\s+([a-z0-9_]+)\.([a-z0-9_]+)\s*$/i);
       if (m) { markers.push({ kind: m[1].toLowerCase(), table: m[2], name: m[3] }); continue; }
       if (/^\s*--/.test(line) || !line.trim()) continue;
     }
@@ -154,6 +154,12 @@ async function markerExists(conn, db, marker) {
     const [r] = await conn.query(
       `SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? AND CONSTRAINT_TYPE = 'FOREIGN KEY'`,
+      [db, marker.table, marker.name]);
+    return r.length > 0;
+  }
+  if (marker.kind === 'index') {
+    const [r] = await conn.query(
+      'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1',
       [db, marker.table, marker.name]);
     return r.length > 0;
   }

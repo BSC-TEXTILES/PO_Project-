@@ -18,8 +18,8 @@ r.get('/dashboard', ah(async (req, res) => {
 
   const kpis = (await query(
     `SELECT count(*) AS total_pos,
-            COALESCE(SUM(po.grand_total),0) AS total_value,
-            COALESCE(SUM(po.order_discount_amount),0) AS total_discount,
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS total_value,
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.order_discount_amount ELSE 0 END),0) AS total_discount,
             SUM(CASE WHEN po.status IN ('submitted','under_review') THEN 1 ELSE 0 END) AS pending_approvals,
             SUM(CASE WHEN po.status = 'approved' THEN 1 ELSE 0 END) AS approved,
             SUM(CASE WHEN po.status = 'issued' THEN 1 ELSE 0 END) AS issued,
@@ -28,7 +28,7 @@ r.get('/dashboard', ah(async (req, res) => {
        FROM purchase_orders po WHERE ${W}`, params)).rows[0];
 
   const byDivision = (await query(
-    `SELECT d.name, d.code, count(*) AS pos, COALESCE(SUM(po.grand_total),0) AS value
+    `SELECT d.name, d.code, count(*) AS pos, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value
        FROM purchase_orders po JOIN divisions d ON d.id = po.division_id
       WHERE ${W} GROUP BY d.name, d.code ORDER BY value DESC`, params)).rows;
 
@@ -38,13 +38,13 @@ r.get('/dashboard', ah(async (req, res) => {
 
   const bySection = (await query(
     `SELECT s.name AS section, dep.name AS department, count(*) AS pos,
-            COALESCE(SUM(po.grand_total),0) AS value,
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value,
             COALESCE(SUM(po.grand_total - po.subtotal + po.order_discount_amount),0) AS approx_margin_value
        FROM purchase_orders po JOIN sections s ON s.id = po.section_id JOIN departments dep ON dep.id = po.department_id
       WHERE ${W} GROUP BY s.name, dep.name ORDER BY value DESC LIMIT 12`, params)).rows;
 
   const bySupplier = (await query(
-    `SELECT sup.company_name, count(*) AS pos, COALESCE(SUM(po.grand_total),0) AS value
+    `SELECT sup.company_name, count(*) AS pos, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value
        FROM purchase_orders po JOIN suppliers sup ON sup.id = po.supplier_id
       WHERE ${W} GROUP BY sup.company_name ORDER BY value DESC LIMIT 10`, params)).rows;
 
@@ -74,7 +74,7 @@ r.get('/dashboard', ah(async (req, res) => {
   const monthlyAgg = (await query(
     `SELECT DATE_FORMAT(po.po_date, '%Y-%m') AS ym,
             count(*) AS orders,
-            COALESCE(SUM(po.grand_total),0) AS value
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value
        FROM purchase_orders po
       WHERE ${W} AND po.po_date >= $${params.length + 1}
       GROUP BY ym`, [...params, cutoff])).rows;
@@ -205,14 +205,14 @@ r.get('/brand-wise', ah(async (req, res) => {
     `SELECT b.id AS brand_id, b.brand_name, b.brand_number,
             COUNT(DISTINCT po.id) AS total_pos,
             COALESCE(SUM(i.total_quantity), 0) AS total_quantity,
-            COALESCE(SUM(i.line_total), 0) AS total_value,
-            SUM(CASE WHEN po.status IN ('submitted', 'under_review') THEN 1 ELSE 0 END) AS pending_approvals,
-            SUM(CASE WHEN po.status = 'approved' THEN 1 ELSE 0 END) AS approved_pos,
-            SUM(CASE WHEN po.status = 'rejected' THEN 1 ELSE 0 END) AS rejected_pos,
-            SUM(CASE WHEN po.status IN ('received', 'closed') THEN 1 ELSE 0 END) AS received_pos,
-            SUM(CASE WHEN po.status IN ('issued', 'partially_received') THEN 1 ELSE 0 END) AS in_progress_pos,
-            SUM(CASE WHEN po.status = 'draft' THEN 1 ELSE 0 END) AS draft_pos,
-            COALESCE(SUM(CASE WHEN po.status IN ('submitted', 'under_review') THEN po.grand_total ELSE 0 END), 0) AS pending_approval_value
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN i.line_total ELSE 0 END), 0) AS total_value,
+            COUNT(DISTINCT CASE WHEN po.status IN ('submitted', 'under_review') THEN po.id END) AS pending_approvals,
+            COUNT(DISTINCT CASE WHEN po.status = 'approved' THEN po.id END) AS approved_pos,
+            COUNT(DISTINCT CASE WHEN po.status = 'draft' AND po.rejected_at IS NOT NULL THEN po.id END) AS rejected_pos,
+            COUNT(DISTINCT CASE WHEN po.status IN ('received', 'closed') THEN po.id END) AS received_pos,
+            COUNT(DISTINCT CASE WHEN po.status IN ('issued', 'partially_received') THEN po.id END) AS in_progress_pos,
+            COUNT(DISTINCT CASE WHEN po.status = 'draft' THEN po.id END) AS draft_pos,
+            COALESCE(SUM(CASE WHEN po.status IN ('submitted', 'under_review') THEN i.line_total ELSE 0 END), 0) AS pending_approval_value
        FROM purchase_order_items i
        JOIN purchase_orders po ON po.id = i.po_id
        JOIN products p ON p.id = i.product_id
@@ -225,14 +225,14 @@ r.get('/brand-wise', ah(async (req, res) => {
   const overall = (await query(
     `SELECT COUNT(DISTINCT po.id) AS total_pos,
             COALESCE(SUM(i.total_quantity), 0) AS total_quantity,
-            COALESCE(SUM(i.line_total), 0) AS total_value,
-            SUM(CASE WHEN po.status IN ('submitted', 'under_review') THEN 1 ELSE 0 END) AS pending_approvals,
-            SUM(CASE WHEN po.status = 'approved' THEN 1 ELSE 0 END) AS approved_pos,
-            SUM(CASE WHEN po.status = 'rejected' THEN 1 ELSE 0 END) AS rejected_pos,
-            SUM(CASE WHEN po.status IN ('received', 'closed') THEN 1 ELSE 0 END) AS received_pos,
-            SUM(CASE WHEN po.status IN ('issued', 'partially_received') THEN 1 ELSE 0 END) AS in_progress_pos,
-            SUM(CASE WHEN po.status = 'draft' THEN 1 ELSE 0 END) AS draft_pos,
-            COALESCE(SUM(CASE WHEN po.status IN ('submitted', 'under_review') THEN po.grand_total ELSE 0 END), 0) AS pending_approval_value
+            COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN i.line_total ELSE 0 END), 0) AS total_value,
+            COUNT(DISTINCT CASE WHEN po.status IN ('submitted', 'under_review') THEN po.id END) AS pending_approvals,
+            COUNT(DISTINCT CASE WHEN po.status = 'approved' THEN po.id END) AS approved_pos,
+            COUNT(DISTINCT CASE WHEN po.status = 'draft' AND po.rejected_at IS NOT NULL THEN po.id END) AS rejected_pos,
+            COUNT(DISTINCT CASE WHEN po.status IN ('received', 'closed') THEN po.id END) AS received_pos,
+            COUNT(DISTINCT CASE WHEN po.status IN ('issued', 'partially_received') THEN po.id END) AS in_progress_pos,
+            COUNT(DISTINCT CASE WHEN po.status = 'draft' THEN po.id END) AS draft_pos,
+            COALESCE(SUM(CASE WHEN po.status IN ('submitted', 'under_review') THEN i.line_total ELSE 0 END), 0) AS pending_approval_value
        FROM purchase_order_items i
        JOIN purchase_orders po ON po.id = i.po_id
        JOIN products p ON p.id = i.product_id
@@ -340,7 +340,7 @@ r.get('/calendar', ah(async (req, res) => {
   const W = req.user.isSuperAdmin ? 'TRUE' : 'po.division_id IN ($3)';
   if (!req.user.isSuperAdmin) params.push(req.user.divisionIds);
   const days = (await query(
-    `SELECT DATE_FORMAT(po.po_date, '%Y-%m-%d') AS day, count(*) AS count, COALESCE(SUM(po.grand_total),0) AS value,
+    `SELECT DATE_FORMAT(po.po_date, '%Y-%m-%d') AS day, count(*) AS count, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value,
             SUM(CASE WHEN po.status IN ('submitted','under_review') THEN 1 ELSE 0 END) AS pending,
             SUM(CASE WHEN po.status IN ('received','closed','partially_received') THEN 1 ELSE 0 END) AS received
        FROM purchase_orders po
@@ -369,7 +369,7 @@ r.get('/calendar/:date', ah(async (req, res) => {
   const W2 = req.user.isSuperAdmin ? 'TRUE' : 'po.division_id IN ($2)';
   if (!req.user.isSuperAdmin) params2.push(req.user.divisionIds);
   const { rows: [totals] } = await query(
-    `SELECT count(*) AS count, COALESCE(SUM(po.grand_total),0) AS value
+    `SELECT count(*) AS count, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS value
        FROM purchase_orders po
       WHERE po.po_date = $1 AND ${W2}`, params2);
   res.json({ date: req.params.date, totals, data: rows });
@@ -391,10 +391,10 @@ r.get('/:name', ah(async (req, res) => {
     'po-register': `SELECT po.po_number, po.po_date, d.name AS division, s.name AS section, sup.company_name AS supplier, po.status, po.version, po.grand_total
                       FROM purchase_orders po JOIN divisions d ON d.id=po.division_id JOIN sections s ON s.id=po.section_id JOIN suppliers sup ON sup.id=po.supplier_id
                      WHERE TRUE ${W} ORDER BY po.po_date DESC`,
-    'purchase-summary': `SELECT d.name AS division, dep.name AS department, s.name AS section, count(*) AS pos, COALESCE(SUM(po.subtotal),0) AS subtotal, COALESCE(SUM(po.tax_amount),0) AS tax, COALESCE(SUM(po.charges_amount),0) AS charges, COALESCE(SUM(po.grand_total),0) AS grand_total
+    'purchase-summary': `SELECT d.name AS division, dep.name AS department, s.name AS section, count(*) AS pos, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.subtotal ELSE 0 END),0) AS subtotal, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.tax_amount ELSE 0 END),0) AS tax, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.charges_amount ELSE 0 END),0) AS charges, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS grand_total
                       FROM purchase_orders po JOIN divisions d ON d.id=po.division_id JOIN departments dep ON dep.id=po.department_id JOIN sections s ON s.id=po.section_id
                      WHERE TRUE ${W} GROUP BY d.name, dep.name, s.name ORDER BY d.name, s.name`,
-    'dealer': `SELECT sup.company_name AS dealer, d.name AS division, count(*) AS pos, COALESCE(SUM(po.grand_total),0) AS ordered_value
+    'dealer': `SELECT sup.company_name AS dealer, d.name AS division, count(*) AS pos, COALESCE(SUM(CASE WHEN po.status <> 'cancelled' THEN po.grand_total ELSE 0 END),0) AS ordered_value
                       FROM purchase_orders po JOIN suppliers sup ON sup.id=po.supplier_id JOIN divisions d ON d.id=po.division_id
                      WHERE TRUE ${W} GROUP BY sup.company_name, d.name ORDER BY ordered_value DESC`,
     'size': `SELECT p.sku, p.name AS product, COALESCE(z.label,'—') AS size, SUM(q.quantity) AS qty

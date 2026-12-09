@@ -49,59 +49,66 @@
 
 ## 2. Purchase Orders Endpoints
 
-### 2.1 GET `/api/purchase-orders`
-- **Auth**: Bearer Token (`po.view`)
-- **Query Params**:
-  - `status`: Filter by status (`draft`, `submitted`, `approved`, `issued`, `in_transit`, `closed`).
-  - `location`: Filter by store branch (`BEL`, `DVG`, `SHI`).
-  - `start_date`, `end_date`: Filter by creation timestamp.
-  - `limit`, `offset`: Pagination controls.
-- **Response `200 OK`**:
-  ```json
-  {
-    "ok": true,
-    "data": [
-      {
-        "id": 101,
-        "po_number": "PO-2611-0001",
-        "supplier_name": "Raymond Fabrics Ltd",
-        "division_name": "Men's Collection",
-        "location_code": "BEL",
-        "status": "approved",
-        "grand_total": 145000.00,
-        "created_at": "2026-11-26T10:30:00Z"
-      }
-    ],
-    "pagination": { "total": 1, "limit": 20, "offset": 0 }
-  }
-  ```
+All purchase-order routes require a Bearer token. Every read and write is limited to the caller's divisions (and assigned sections, when the user has any); super admins see everything. Monetary values are always recomputed on the server.
 
-### 2.2 POST `/api/purchase-orders`
-- **Auth**: Bearer Token (`po.create`)
-- **Payload**:
-  ```json
-  {
-    "supplier_id": 12,
-    "location_id": 2,
-    "delivery_date": "2026-12-10",
-    "notes": "Urgent festive season order",
-    "items": [
-      { "product_id": 45, "quantity": 100, "unit_price": 450.00, "tax_rate": 5.0 }
-    ]
-  }
-  ```
+### 2.1 GET `/api/purchase-orders` — register
+- **Auth**: `po.view`
+- **Query params** (all optional, combinable):
+  - `status` — one status or a comma-separated list: `draft`, `submitted`, `under_review`, `approved`, `issued`, `partially_received`, `received`, `closed`, `cancelled`. An unknown status returns `400`.
+  - `overdue=1` — approved / issued / partially received orders whose `expected_delivery_date` is before today (business time zone).
+  - `rejected=1` — drafts that an approver rejected and that have not been resubmitted.
+  - `search` — PO number, supplier, section, division, LR number, or any product name / SKU on the order.
+  - `divisionId`, `departmentId`, `sectionId`, `supplierId`, `from`, `to` (PO date, `YYYY-MM-DD`).
+  - `page` (default 1), `pageSize` (default 20, max 100).
+- **Response `200`**: `{ "data": [ { id, po_number, version, po_date, status, grand_total, subtotal, expected_delivery_date, lr_number, transporter_name, shipment_status, rejected_at, supplier_confirmed_at, cancelled_at, division_name, department_name, section_name, supplier_name, location_name, total_quantity, is_overdue } ], "total": 42, "page": 1, "pageSize": 20 }`
 
-### 2.3 GET `/api/purchase-orders/:id`
-- **Auth**: Bearer Token (`po.view`)
-- **Description**: Retrieves complete PO details including line items, supplier terms, and approval history.
+### 2.2 GET `/api/purchase-orders/summary` — dashboard cards
+- **Auth**: `po.view`. Accepts the same non-status filters as the register (`divisionId`, `departmentId`, `sectionId`, `supplierId`, `from`, `to`, `search`).
+- **Response `200`**: `{ "data": { total, draft, rejected, submitted, under_review, pending_approval, approved, issued, partially_received, received, closed, cancelled, overdue, total_value, open_value } }`. `total_value` excludes cancelled orders; `open_value` is the value still awaiting goods.
 
-### 2.4 POST `/api/purchase-orders/:id/approval-action`
-- **Auth**: Bearer Token (`approvals.view`)
-- **Payload**:
-  ```json
-  { "action": "approved", "comments": "Price within authorized budget" }
-  ```
-- **Allowed Actions**: `approved`, `rejected`, `send_back`, `hold`. (Comments mandatory for `rejected` and `send_back`).
+### 2.3 POST `/api/purchase-orders` — create draft
+- **Auth**: `po.create`
+- **Body**: `{ supplierId, departmentId, sectionId, divisionId?, locationId?, paymentTerms?, deliveryTerms?, taxScheme?, expectedDeliveryDate?, remarks?, idempotencyKey?, lines: [ { productId, colourId?, purchasePrice, marginPercent, discountType?, discountValue?, quantities: [ { sizeId | sizeLabel, quantity } ] } ] }`
+- `paymentTerms`: `advance` | `net_30` | `net_60` | `against_delivery` | `custom`. `locationId` must be an existing, non-archived location. `idempotencyKey` (UUID, one per form session) makes retries return the PO already created instead of a duplicate.
+- **Response `201`**: the stored PO row. **Errors**: `400` for missing lines, inactive supplier, unknown location or invalid payment terms.
+
+### 2.4 PUT `/api/purchase-orders/:id` — edit draft
+- **Auth**: `po.edit`. Draft only (`403` otherwise — approved orders are changed through an amendment). Same body as create; `lines` is required and must not be empty.
+
+### 2.5 GET `/api/purchase-orders/:id` — detail
+- **Auth**: `po.view`. `:id` is the UUID or the PO number.
+- Returns the header (supplier contact, delivery location, payment / delivery terms, shipment fields, `rejected_at`, `rejection_reason`, `cancel_reason`, `cancelled_by_name`, `supplier_confirmed_at`, `supplier_reference`, `is_overdue`) plus `items`, `taxes`, `charges`, `approvals`, `approvalActions`, `receipts`, `timeline` (audit + approval events) and `internalRemarks`.
+
+### 2.6 Lifecycle actions
+| Method & path | Permission | Allowed from | Effect |
+| :--- | :--- | :--- | :--- |
+| POST `/:id/submit` | `po.submit` | `draft` | Recomputes totals, snapshots, routes to the matching approval rule; clears any earlier rejection. |
+| POST `/:id/approval-action` `{ action, comments }` | `approvals.act` + configured approver | `submitted`, `under_review` | `approved`, `rejected`, `send_back`, `hold`, `escalated`. Comments are mandatory for `rejected` / `send_back`. Rejection returns the PO to `draft` and sets `rejected_at` / `rejection_reason`. |
+| POST `/:id/issue` | `po.issue` | `approved` | Sends the PO to the supplier (`issued`). |
+| POST `/:id/supplier-confirmation` `{ reference? }` | `po.issue` | `issued`, `partially_received` | Records the supplier's acknowledgement and order reference. |
+| POST `/:id/amend` | `po.amend` | `approved`, `issued`, `partially_received` | Creates a new draft version (`-A{n}`). |
+| POST `/:id/close` | `po.close` | `issued`, `partially_received`, `received` | `closed`. |
+| POST `/:id/cancel` `{ reason }` | `po.cancel` | `draft` … `issued` with no posted receipt | `cancelled`; open approval and draft receipts are cancelled; reason, user and time are stored. |
+| POST `/:id/duplicate` | `po.create` | any | New draft with a new PO number, same header (except delivery date), lines, quantities, taxes and charges. Prices are recomputed on submit. |
+
+Receiving goods (`POST /api/receipts`) moves the PO to `partially_received` / `received` automatically.
+
+### 2.7 Internal remarks
+- GET `/api/purchase-orders/:id/remarks` — `po.view`.
+- POST `/api/purchase-orders/:id/remarks` `{ body }` — `po.view`; 1–4000 characters; audited. Remarks are never printed on the supplier copy.
+
+### 2.8 Documents
+- GET `/api/purchase-orders/:id/attachments` — `po.view`.
+- POST `/api/purchase-orders/:id/attachments` (multipart `files`) — any of `po.create`, `po.edit`, `po.issue`, `approvals.act`, `receipt.create`, `lr.manage`.
+- DELETE `/api/attachments/:id` — the uploader, a user with `approvals.act`, or a super admin (`403` otherwise).
+
+### 2.9 Exports
+| Path | Permission | Output |
+| :--- | :--- | :--- |
+| GET `/:id/export/pdf` | `po.view` | Branded PO PDF (supplier copy) |
+| GET `/:id/export/csv` | `po.view` | Single PO as CSV |
+| GET `/export/csv` | `po.view` + `reports.export` | Register as CSV (register filters apply, max 5,000 rows, audited) |
+| GET `/export/xlsx` | `po.view` + `reports.export` | Register as an Excel workbook (same filters, audited) |
 
 ---
 

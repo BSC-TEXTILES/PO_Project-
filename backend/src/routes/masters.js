@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { query, withTransaction, pool, newId, nextNumber } from '../config/db.js';
 import { authenticate, requirePermission, requireAnyPermission } from '../middleware/auth.js';
-import { badRequest, notFoundError, ah } from '../utils/httpError.js';
+import { ApiError, badRequest, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 import { computeProductProfit } from '../utils/pricing.js';
 import { generateBrandQR } from '../utils/qrCode.js';
@@ -220,10 +220,21 @@ r.get('/categories', VIEW, ah(async (req, res) => {
   res.json({ data: rows });
 }));
 
+// A unique index cannot stop duplicate root categories: MySQL treats NULL
+// parent_category_id values as distinct. Check with the NULL-safe <=> operator.
+async function assertCategoryCodeFree(sectionId, parentId, code, exceptId = null) {
+  const { rows } = await query(
+    `SELECT id FROM categories
+      WHERE section_id = $1 AND parent_category_id <=> $2 AND code = $3 AND status <> 'archived'
+        ${exceptId ? 'AND id <> $4' : ''} LIMIT 1`,
+    exceptId ? [sectionId, parentId, code, exceptId] : [sectionId, parentId, code]);
+  if (rows.length) throw new ApiError(409, `Category code "${code}" already exists in this section`);
+}
+
 r.post('/categories', MANAGE_CATEGORIES, ah(async (req, res) => {
   const { sectionId, parentCategoryId, code, name } = req.body || {};
   if (!sectionId || !code || !name) throw badRequest('sectionId, code, name are required');
-
+  await assertCategoryCodeFree(sectionId, parentCategoryId || null, code);
 
   const newCategoryId = newId();
   await query(
@@ -245,8 +256,12 @@ r.delete('/categories/:id', MANAGE_CATEGORIES, ah(async (req, res) => {
 
 r.patch('/categories/:id', MANAGE_CATEGORIES, ah(async (req, res) => {
   const { status, name, code, parentCategoryId, sectionId } = req.body || {};
-
-
+  if (code || sectionId || parentCategoryId) {
+    const { rows: cur } = await query(`SELECT section_id, parent_category_id, code FROM categories WHERE id = $1`, [req.params.id]);
+    if (!cur.length) throw notFoundError('Category not found');
+    await assertCategoryCodeFree(sectionId || cur[0].section_id, parentCategoryId || cur[0].parent_category_id,
+      code || cur[0].code, req.params.id);
+  }
   await query(
     `UPDATE categories SET
        name = COALESCE($2, name),

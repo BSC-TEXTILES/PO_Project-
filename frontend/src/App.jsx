@@ -172,6 +172,7 @@ export default function App() {
                 <Route path="/approvals" element={<RequireAuth permission="approvals.view"><Approvals /></RequireAuth>} />
                 <Route path="/receipts" element={<RequireAuth permission="receipt.view"><Receipts /></RequireAuth>} />
                 <Route path="/masters" element={<RequireAuth permission="masters.view"><Masters /></RequireAuth>} />
+                <Route path="/suppliers" element={<RequireAuth permission="masters.view"><Masters key="suppliers" initialTab="Suppliers" /></RequireAuth>} />
                 <Route path="/catalogue" element={<RequireAuth permission="catalogue.view"><Catalogue /></RequireAuth>} />
                 <Route path="/collection/:deptKey" element={<RequireAuth permission="catalogue.view"><CollectionView /></RequireAuth>} />
                 <Route path="/chat" element={<RequireAuth permission="chat.view"><Chat /></RequireAuth>} />

@@ -1,5 +1,5 @@
-import { useEffect, useState, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState, useMemo, useRef } from 'react';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import api, { errMessage } from '../api.js';
 import { useAuth, useCart } from '../auth.jsx';
 import PhoneInput from '../components/PhoneInput.jsx';
@@ -192,6 +192,13 @@ export default function POCreate() {
   const { hasPermission, user } = useAuth();
   const { addItem: addToCart } = useCart();
   const editId = searchParams.get('edit');
+  const routerLocation = useLocation();
+  const [locations, setLocations] = useState([]);
+  // One idempotency key per form session: a double-click or a retry after a
+  // network error returns the PO already created instead of a duplicate.
+  const idempotencyKey = useRef(typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+  // Once a new PO is saved, later saves in this session update it (PUT).
+  const savedPoId = useRef(null);
 
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
@@ -230,10 +237,20 @@ export default function POCreate() {
   const [orderHeader, setOrderHeader] = useState({
     supplierId: '',
     divisionId: '',
+    departmentId: '',
+    locationId: '',
+    paymentTerms: '',
+    deliveryTerms: '',
     expectedDeliveryDate: '',
     remarks: '',
     taxScheme: 'GST_INTRA',
   });
+
+  // Payment terms default to the supplier's agreed terms.
+  function chooseSupplier(supplierId) {
+    const sup = suppliers.find((x) => x.id === supplierId);
+    setOrderHeader((h) => ({ ...h, supplierId, paymentTerms: sup?.payment_terms || h.paymentTerms }));
+  }
 
   // Inline modals
   const [inlineModal, setInlineModal] = useState(null); // 'brand' | 'color' | 'supplier' | 'product'
@@ -254,6 +271,7 @@ export default function POCreate() {
       api.get('/settings'),
     ])
       .then(([d, s, sup, b, col, div, set]) => {
+        api.get('/locations').then((r) => setLocations((r.data.data || []).filter((l) => l.status !== 'archived'))).catch(() => {});
         setDepartments(d.data.data || []);
         setSections(s.data.data || []);
         setSuppliers(sup.data.data || []);
@@ -267,7 +285,7 @@ export default function POCreate() {
           setOrderHeader((h) => ({ ...h, divisionId: h.divisionId || div.data.data[0].id }));
         }
         if (sup.data.data?.length) {
-          setOrderHeader((h) => ({ ...h, supplierId: h.supplierId || sup.data.data[0].id }));
+          setOrderHeader((h) => (h.supplierId ? h : { ...h, supplierId: sup.data.data[0].id, paymentTerms: h.paymentTerms || sup.data.data[0].payment_terms || '' }));
         }
       })
       .catch((e) => setError(errMessage(e)));
@@ -291,7 +309,11 @@ export default function POCreate() {
       setOrderHeader({
         supplierId: po.supplier_id,
         divisionId: po.division_id,
-        expectedDeliveryDate: po.expected_delivery_date || '',
+        departmentId: po.department_id || '',
+        locationId: po.location_id || '',
+        paymentTerms: po.payment_terms || '',
+        deliveryTerms: po.delivery_terms || '',
+        expectedDeliveryDate: po.expected_delivery_date ? String(po.expected_delivery_date).slice(0, 10) : '',
         remarks: po.remarks || '',
         taxScheme: po.tax_scheme || 'GST_INTRA',
       });
@@ -692,7 +714,8 @@ export default function POCreate() {
     setError('');
     try {
       const primarySectionId = finalLines[0]?.section?.id || selectedSection?.id || sections[0]?.id;
-      const primaryDepartmentId = selectedCollection?.id || departments[0]?.id;
+      // Editing keeps the PO's own department unless a collection was picked again.
+      const primaryDepartmentId = selectedCollection?.id || orderHeader.departmentId || departments[0]?.id;
 
       // Format payload for /api/purchase-orders
       const payload = {
@@ -701,6 +724,10 @@ export default function POCreate() {
         departmentId: primaryDepartmentId,
         sectionId: primarySectionId,
         expectedDeliveryDate: orderHeader.expectedDeliveryDate || null,
+        locationId: orderHeader.locationId || null,
+        paymentTerms: orderHeader.paymentTerms || null,
+        deliveryTerms: orderHeader.deliveryTerms || null,
+        idempotencyKey: editId ? undefined : idempotencyKey.current,
         remarks: orderHeader.remarks || undefined,
         taxScheme: orderHeader.taxScheme || 'GST_INTRA',
         lines: finalLines.map((l) => {
@@ -724,12 +751,13 @@ export default function POCreate() {
         }),
       };
 
-      let poId = editId;
-      if (editId) {
-        await api.put(`/purchase-orders/${editId}`, payload);
+      let poId = editId || savedPoId.current;
+      if (poId) {
+        await api.put(`/purchase-orders/${poId}`, { ...payload, idempotencyKey: undefined });
       } else {
         const { data } = await api.post('/purchase-orders', payload);
         poId = data.data.id;
+        savedPoId.current = poId;
         addToCart(data.data);
       }
 
@@ -853,6 +881,7 @@ export default function POCreate() {
         return null;
       })()}
       {successMsg && <div className="alert ok">{successMsg}</div>}
+      {routerLocation.state?.notice && !successMsg && <div className="alert ok">{routerLocation.state.notice}</div>}
 
       {/* Two-Column Layout (Wizard on Left, Working PO Cart on Right) */}
       <div className="po-wizard-layout">
@@ -1430,7 +1459,7 @@ export default function POCreate() {
                   <div className="row" style={{ gap: 6 }}>
                     <select
                       value={orderHeader.supplierId}
-                      onChange={(e) => setOrderHeader({ ...orderHeader, supplierId: e.target.value })}
+                      onChange={(e) => chooseSupplier(e.target.value)}
                       style={{ flex: 1 }}
                     >
                       <option value="">— Select Supplier —</option>
@@ -1474,6 +1503,35 @@ export default function POCreate() {
                     <option value="GST_INTER">GST Inter-state (IGST)</option>
                   </select>
                 </Field>
+                <Field label="Delivery Location">
+                  <select value={orderHeader.locationId} onChange={(e) => setOrderHeader({ ...orderHeader, locationId: e.target.value })}>
+                    <option value="">— Select delivery location —</option>
+                    {locations.map((l) => <option key={l.id} value={l.id}>{l.name}{l.city ? ` · ${l.city}` : ''}</option>)}
+                  </select>
+                </Field>
+              </div>
+
+              <div className="fields-2" style={{ marginBottom: 18 }}>
+                <Field label="Payment Terms" hint="Defaults to the supplier's agreed terms">
+                  <select value={orderHeader.paymentTerms} onChange={(e) => setOrderHeader({ ...orderHeader, paymentTerms: e.target.value })}>
+                    <option value="">— Not specified —</option>
+                    <option value="advance">Advance</option>
+                    <option value="net_30">Net 30 days</option>
+                    <option value="net_60">Net 60 days</option>
+                    <option value="against_delivery">Against delivery</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </Field>
+                <Field label="Shipping / Delivery Terms">
+                  <input
+                    placeholder="e.g. Door delivery by road, freight paid by supplier"
+                    value={orderHeader.deliveryTerms}
+                    onChange={(e) => setOrderHeader({ ...orderHeader, deliveryTerms: e.target.value })}
+                  />
+                </Field>
+              </div>
+
+              <div className="fields-2" style={{ marginBottom: 18 }}>
                 <Field label="Remarks / Procurement Notes">
                   <input
                     placeholder="e.g. Urgent delivery required for festive collection"

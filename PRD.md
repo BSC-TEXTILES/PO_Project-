@@ -50,6 +50,17 @@ BSC Textiles operates large retail outlets and manufacturing fulfillment centers
   - $> \text{₹}2,00,000$: L3 Director / General Manager approval required.
 - **REQ-PO-004**: Mandatory rejection / revision comments (`AP-012`) logged immutably.
 - **REQ-PO-005**: Vector PDF and formatted Microsoft Excel (`.xlsx`) generation on demand.
+- **REQ-PO-006** (Dec 2026): PO status dashboard on the main dashboard and the PO register — Total, Drafts, Pending Approval, Rejected, Approved, Sent to Supplier, Partially Received, Fully Received, Closed, Cancelled, Overdue and Total PO Value. Each card opens the matching filtered register in one click; filters are kept in the URL (shareable, Back-button safe) and refresh live.
+- **REQ-PO-007**: Cancel a PO (`po.cancel`, mandatory reason) while no goods have been received; cancelled orders are excluded from purchase value in every report.
+- **REQ-PO-008**: Duplicate any PO into a new draft (`po.create`); prices are recomputed on submit.
+- **REQ-PO-009**: Rejected POs stay visibly "Rejected" (with the approver's reason) until resubmitted.
+- **REQ-PO-010**: Record supplier confirmation and supplier order reference after the PO is sent.
+- **REQ-PO-011**: Internal remarks on a PO (team-only, audited, never on the supplier copy).
+- **REQ-PO-012**: Delivery location, payment terms (defaulting to the supplier's terms) and shipping terms captured on the PO form.
+- **REQ-PO-013**: Overdue tracking — approved / issued / partially received orders past their expected delivery date are flagged and filterable.
+- **REQ-PO-014**: One-click shortcuts on the PO: Receive Goods (opens receiving pre-selected), Track Shipment (opens LR tracking for the PO's LR number), Back / breadcrumbs.
+- **REQ-PO-015**: Register exports (CSV, Excel) require `reports.export` and are written to the audit trail.
+- **REQ-NAV-001**: Global search covers PO numbers, suppliers, products / SKUs on orders, LR numbers and delivery locations; supplier results open that supplier's POs. Sidebar "Orders" group: Purchase Orders, Create PO, Pending Approvals, Goods Receiving, Suppliers, PO Calendar.
 
 ### Module 3: Logistics & Lorry Receipt (LR) Tracking
 - **REQ-LR-001**: Multipart document upload supporting PDF and image formats (JPEG, PNG).

@@ -3984,7 +3984,8 @@ table.grid th.num, table.grid td.num { text-align: right; font-variant-numeric: 
 
 /* ---------- Filter card ---------- */
 .polist-filter-card { padding: 18px 20px 14px; margin-bottom: 16px; }
-.polist-filter-grid { display: grid; grid-template-columns: minmax(240px, 1.7fr) minmax(150px, 1fr) minmax(150px, 1fr) minmax(135px, 1fr) minmax(145px, 1fr) minmax(145px, 1fr) auto; gap: 12px 14px; align-items: start; }
+.polist-filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 14px; align-items: start; }
+.polist-filter-grid > label.field:first-child { grid-column: span 2; }
 .polist-filter-grid label.field { margin-bottom: 0; }
 .polist-filter-actions { display: flex; align-items: flex-end; }
 .polist-filter-actions .btn { height: 38px; }
@@ -4034,6 +4035,7 @@ html[data-theme='dark'] .donezo-stat-card.polist-card:hover { box-shadow: 0 10px
 }
 @media (max-width: 560px) {
   .polist-filter-grid { grid-template-columns: 1fr; }
+  .polist-filter-grid > label.field:first-child { grid-column: auto; }
   .donezo-kpis { grid-template-columns: 1fr; }
   .polist-head-actions { width: 100%; }
   .polist-head-actions .btn { flex: 1; }

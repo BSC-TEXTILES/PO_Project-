@@ -7,19 +7,23 @@ import Icon from '../components/Icon.jsx';
 import CSVImportModal from '../components/CSVImportModal.jsx';
 import { useAuth } from '../auth.jsx';
 import { useDebounce } from '../hooks/useDebounce.js';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.js';
+import { PO_SUMMARY_CARDS, inr } from '../components/POStatusSummary.jsx';
 import { TableSkeleton, CardSkeleton } from '../components/Skeletons.jsx';
 
-const PO_STATUSES = ['draft', 'submitted', 'under_review', 'approved', 'issued', 'partially_received', 'received', 'closed'];
+const PO_STATUSES = ['draft', 'submitted', 'under_review', 'approved', 'issued', 'partially_received', 'received', 'closed', 'cancelled'];
 
-// Donezo-style KPI cards: status groups inside the authorized scope.
-// `apply` is the representative single status set when the card is clicked.
-const KPI_CARDS = [
-  { key: 'received', title: 'Received', statuses: ['received', 'closed'], apply: 'received', note: 'Completed & closed orders' },
-  { key: 'progress', title: 'In Progress', statuses: ['submitted', 'under_review', 'approved', 'issued', 'partially_received'], apply: 'issued', note: 'Approval & delivery pipeline' },
-  { key: 'draft', title: 'Drafts', statuses: ['draft'], apply: 'draft', note: 'Saved drafts awaiting submission' },
-];
+const FILTER_KEYS = ['status', 'search', 'from', 'to', 'departmentId', 'sectionId', 'supplierId', 'overdue', 'rejected'];
+const EMPTY_FILTERS = Object.fromEntries(FILTER_KEYS.map((k) => [k, '']));
 
-const EMPTY_FILTERS = { status: '', search: '', from: '', to: '', departmentId: '', sectionId: '' };
+function filtersFromParams(params) {
+  return Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) || '']));
+}
+
+function sameFilter(filters, cardFilter) {
+  const quick = ['status', 'overdue', 'rejected'];
+  return quick.every((k) => (filters[k] || '') === (cardFilter[k] || ''));
+}
 
 // dd-mm-yyyy display text for the From/To date hints.
 function dmy(value) {
@@ -28,36 +32,35 @@ function dmy(value) {
   return `${d}-${m}-${y}`;
 }
 
-function countByStatuses(counts, statuses) {
-  return statuses.reduce((sum, s) => sum + (counts[s] || 0), 0);
-}
-
-function kpisFromCounts(counts, total) {
-  return {
-    total,
-    received: countByStatuses(counts, KPI_CARDS[0].statuses),
-    progress: countByStatuses(counts, KPI_CARDS[1].statuses),
-    draft: countByStatuses(counts, KPI_CARDS[2].statuses),
-  };
-}
 
 export default function POList() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { selectedSectionId, hasPermission } = useAuth();
   const [rows, setRows] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [sections, setSections] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const initialStatus = searchParams.get('status') || '';
-  const [filters, setFilters] = useState({ ...EMPTY_FILTERS, status: initialStatus });
+  const [filters, setFilters] = useState(() => filtersFromParams(searchParams));
+  const [suppliers, setSuppliers] = useState([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [kpis, setKpis] = useState(null);
   const [loading, setLoading] = useState(true);
   const pageSize = 20;
+
+  // Links from the dashboard, global search and sidebar change the query string
+  // while this page stays mounted: apply them as the active filters.
+  const paramsKey = searchParams.toString();
+  const lastWritten = useRef(paramsKey);
+  useEffect(() => {
+    if (paramsKey === lastWritten.current) return;
+    lastWritten.current = paramsKey;
+    setPage(1);
+    setFilters(filtersFromParams(new URLSearchParams(paramsKey)));
+  }, [paramsKey]);
 
   // Debounce search input to avoid excessive API calls
   const debouncedSearch = useDebounce(filters.search, 300);
@@ -72,10 +75,23 @@ export default function POList() {
   useEffect(() => {
     api.get('/departments').then((r) => setDepartments(r.data.data || [])).catch(() => {});
     api.get('/sections').then((r) => setSections(r.data.data || [])).catch(() => {});
+    api.get('/suppliers').then((r) => setSuppliers(r.data.data || [])).catch(() => {});
   }, []);
 
   const requestId = useRef(0);
-  const apiFilters = useMemo(() => ({ ...filters, search: debouncedSearch }), [debouncedSearch, filters.status, filters.departmentId, filters.sectionId, filters.from, filters.to]);
+  const apiFilters = useMemo(() => ({ ...filters, search: debouncedSearch }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [debouncedSearch, filters.status, filters.departmentId, filters.sectionId, filters.from, filters.to, filters.supplierId, filters.overdue, filters.rejected]);
+
+  // Keep the URL in step with the filters so the view can be bookmarked/shared
+  // and the browser Back button returns to the same filtered register.
+  useEffect(() => {
+    const next = new URLSearchParams();
+    Object.entries(apiFilters).forEach(([k, v]) => { if (v) next.set(k, v); });
+    const str = next.toString();
+    if (str !== paramsKey) { lastWritten.current = str; setSearchParams(next, { replace: true }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiFilters]);
   const loadData = useCallback(() => {
     const request = ++requestId.current;
     setLoading(true);
@@ -92,45 +108,36 @@ export default function POList() {
     loadData();
   }, [loadData]);
 
-  // KPI totals across the whole authorized scope (status-group counts for the
-  // Donezo-style cards). One light request normally suffices; per-status
-  // counts are the fallback for scopes larger than a single page.
-  const loadScopeKpis = useCallback(async () => {
-    try {
-      const { data: res } = await api.get('/purchase-orders', { params: { page: 1, pageSize: 100 } });
-      const all = res.data || [];
-      const totalAll = res.total || 0;
-      let counts;
-      if (all.length >= totalAll) {
-        // The entire scope fits in one page — count exactly from the rows.
-        counts = {};
-        all.forEach((p) => { counts[p.status] = (counts[p.status] || 0) + 1; });
-      } else {
-        // Large scope — fall back to one lightweight count request per status.
-        const results = await Promise.all(
-          PO_STATUSES.map((s) => api.get('/purchase-orders', { params: { page: 1, pageSize: 1, status: s } })),
-        );
-        counts = Object.fromEntries(PO_STATUSES.map((s, i) => [s, results[i].data.total || 0]));
-      }
-      setKpis(kpisFromCounts(counts, totalAll));
-    } catch {
-      /* KPI cards stay decorative — never block the register on failure. */
-    }
-  }, []);
+  // Status summary for the cards: one request, computed by the database over
+  // the whole authorized scope (honours department/section/supplier/date filters).
+  const summaryParams = useMemo(() => {
+    const p = {};
+    ['departmentId', 'sectionId', 'supplierId', 'from', 'to'].forEach((k) => { if (filters[k]) p[k] = filters[k]; });
+    return p;
+  }, [filters.departmentId, filters.sectionId, filters.supplierId, filters.from, filters.to]);
+  const loadScopeKpis = useCallback(() => {
+    api.get('/purchase-orders/summary', { params: summaryParams })
+      .then((r) => setKpis(r.data.data || null))
+      .catch(() => setKpis((k) => k || {}));
+  }, [summaryParams]);
 
   useEffect(() => {
     loadScopeKpis();
   }, [loadScopeKpis]);
 
-  async function exportCsv() {
+  // Live refresh: another user creating/approving/receiving a PO updates this view.
+  useLiveRefresh(['purchase_orders', 'approvals', 'receipts', 'lr', 'attachments'], () => { loadData(); loadScopeKpis(); });
+
+  const canExport = hasPermission('reports.export');
+  async function exportFile(format) {
     try {
       const params = {};
-      Object.entries(filters).forEach(([k, v]) => { if (v) params[k] = v; });
-      const res = await api.get('/purchase-orders/export/csv', { params, responseType: 'blob' });
+      Object.entries(apiFilters).forEach(([k, v]) => { if (v) params[k] = v; });
+      const res = await api.get(`/purchase-orders/export/${format}`, { params, responseType: 'blob' });
       const url = window.URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `purchase_orders_export_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `purchase_orders_${new Date().toISOString().slice(0, 10)}.${format}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -145,8 +152,9 @@ export default function POList() {
     setFilters((f) => ({ ...f, ...patch }));
   }
 
-  function applyStatus(status) {
-    setFilter({ status });
+  function applyCard(card) {
+    setPage(1);
+    setFilters((f) => ({ ...f, status: '', overdue: '', rejected: '', ...(sameFilter(f, card.filter) && card.key !== 'total' ? {} : card.filter) }));
   }
 
   function resetFilters() {
@@ -162,7 +170,10 @@ export default function POList() {
   if (filters.search) activeChips.push({ key: 'search', label: `Search: “${filters.search}”`, clear: () => setFilter({ search: '' }) });
   if (filters.departmentId) activeChips.push({ key: 'dept', label: deptName(filters.departmentId) || 'Department', clear: () => setFilter({ departmentId: '', sectionId: '' }) });
   if (filters.sectionId) activeChips.push({ key: 'sec', label: secName(filters.sectionId) || 'Section', clear: () => setFilter({ sectionId: '' }) });
-  if (filters.status) activeChips.push({ key: 'status', label: `Status: ${filters.status.replace(/_/g, ' ')}`, clear: () => setFilter({ status: '' }) });
+  if (filters.status) activeChips.push({ key: 'status', label: `Status: ${filters.status.split(',').map((x) => x.replace(/_/g, ' ')).join(' / ')}`, clear: () => setFilter({ status: '' }) });
+  if (filters.overdue) activeChips.push({ key: 'overdue', label: 'Overdue deliveries', clear: () => setFilter({ overdue: '' }) });
+  if (filters.rejected) activeChips.push({ key: 'rejected', label: 'Rejected drafts', clear: () => setFilter({ rejected: '' }) });
+  if (filters.supplierId) activeChips.push({ key: 'supplier', label: `Supplier: ${suppliers.find((x) => x.id === filters.supplierId)?.company_name || '…'}`, clear: () => setFilter({ supplierId: '' }) });
   if (filters.from) activeChips.push({ key: 'from', label: `From ${dmy(filters.from)}`, clear: () => setFilter({ from: '' }) });
   if (filters.to) activeChips.push({ key: 'to', label: `To ${dmy(filters.to)}`, clear: () => setFilter({ to: '' }) });
   const hasActiveFilters = activeChips.length > 0;
@@ -185,9 +196,16 @@ export default function POList() {
               <Icon name="x" size={14} /> Clear Section Filter
             </button>
           )}
-          <button className="btn sm" onClick={exportCsv} title="Export all matching POs to CSV">
-            <Icon name="download" size={14} /> Export to CSV
-          </button>
+          {canExport && (
+            <button className="btn sm" onClick={() => exportFile('xlsx')} title="Export all matching POs to Excel">
+              <Icon name="download" size={14} /> Excel
+            </button>
+          )}
+          {canExport && (
+            <button className="btn sm" onClick={() => exportFile('csv')} title="Export all matching POs to CSV">
+              <Icon name="download" size={14} /> CSV
+            </button>
+          )}
           {(hasPermission('po.create') || hasPermission('masters.manage')) && (
             <button className="btn sm" onClick={() => setShowCsvModal(true)} title="Upload product catalogs and inventory from CSV">
               <Icon name="upload" size={14} /> Upload CSV
@@ -201,27 +219,34 @@ export default function POList() {
         </div>
       </div>
 
-      {/* ---------- KPI cards — status groups in scope (Donezo reference) ---------- */}
+      {/* ---------- PO dashboard: one click per status → filtered register ---------- */}
       {!kpis ? (
-        <CardSkeleton count={4} height={85} />
+        <CardSkeleton count={6} height={85} />
       ) : (
-        <div className="donezo-kpis">
-          <button type="button" className={`donezo-stat-card polist-card kpi-green${!filters.status ? ' active' : ''}`} onClick={() => applyStatus('')} title="Show all orders">
-            <div className="st-head"><span>Total Orders</span> </div>
-            <div className="st-val">{kpis ? kpis.total : '…'}</div>
-            <div className="st-note"> All statuses · authorized scope</div>
-          </button>
-          {KPI_CARDS.map((card) => (
-            <button type="button" key={card.key}
-              className={`donezo-stat-card polist-card${filters.status === card.apply ? ' active' : ''}`}
-              onClick={() => applyStatus(filters.status === card.apply ? '' : card.apply)}
-              title={`Show ${card.title.toLowerCase()} orders`}>
-              <div className="st-head"><span>{card.title}</span> </div>
-              <div className="st-val">{kpis ? kpis[card.key] : '…'}</div>
-              <div className="st-note"> {card.note}</div>
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="po-summary-grid">
+            {PO_SUMMARY_CARDS.map((card) => {
+              const active = card.key === 'total'
+                ? !filters.status && !filters.overdue && !filters.rejected
+                : sameFilter(filters, card.filter);
+              return (
+                <button type="button" key={card.key}
+                  className={`donezo-stat-card polist-card po-sum-card ${card.tone || ''}${active ? ' active' : ''}`}
+                  onClick={() => applyCard(card)}
+                  title={`Show ${card.title.toLowerCase()}`}>
+                  <div className="st-head"><span>{card.title}</span></div>
+                  <div className="st-val">{kpis[card.key] ?? 0}</div>
+                  <div className="st-note">{card.note}</div>
+                </button>
+              );
+            })}
+            <div className="donezo-stat-card polist-card po-sum-card value" title="Total value of all non-cancelled orders in scope">
+              <div className="st-head"><span>Total PO Value</span></div>
+              <div className="st-val">{inr(kpis.total_value)}</div>
+              <div className="st-note">Open: {inr(kpis.open_value)}</div>
+            </div>
+          </div>
+        </>
       )}
 
       {notice && <div className="alert ok">{notice}</div>}
@@ -241,7 +266,7 @@ export default function POList() {
       <div className="panel polist-filter-card">
         <div className="polist-filter-grid">
           <label className="field">
-            <span className="field-label">Search (PO no / supplier / section)</span>
+            <span className="field-label">Search (PO no / supplier / product / LR)</span>
             <div className="polist-search">
               <Icon name="search" size={15} />
               <input value={filters.search} onChange={(e) => setFilter({ search: e.target.value })} placeholder="PO-DVG-2026-…" />
@@ -262,9 +287,17 @@ export default function POList() {
             </select>
           </label>
           <label className="field">
+            <span className="field-label">Supplier</span>
+            <select value={filters.supplierId} onChange={(e) => setFilter({ supplierId: e.target.value })}>
+              <option value="">All suppliers</option>
+              {suppliers.map((x) => <option key={x.id} value={x.id}>{x.company_name}</option>)}
+            </select>
+          </label>
+          <label className="field">
             <span className="field-label">Status</span>
-            <select value={filters.status} onChange={(e) => setFilter({ status: e.target.value })}>
+            <select value={PO_STATUSES.includes(filters.status) || !filters.status ? filters.status : '__multi'} onChange={(e) => setFilter({ status: e.target.value, overdue: '', rejected: '' })}>
               <option value="">All statuses</option>
+              {!PO_STATUSES.includes(filters.status) && filters.status && <option value="__multi" disabled>{filters.status.split(',').map((x) => x.replace(/_/g, ' ')).join(' / ')}</option>}
               {PO_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
             </select>
           </label>
@@ -286,7 +319,7 @@ export default function POList() {
 
       {/* ---------- Register table ---------- */}
       {loading && !rows.length ? (
-        <TableSkeleton rows={8} columns={9} />
+        <TableSkeleton rows={8} columns={10} />
       ) : (
         <div className="panel polist-table-card">
           <div className="polist-table-head">
@@ -313,7 +346,7 @@ export default function POList() {
               <thead>
                 <tr>
                   <th>PO Number</th><th>Date</th><th>Version</th><th>Status</th>
-                  <th>Supplier</th><th>Department</th><th>Section</th><th className="num">Qty</th><th className="num">Grand Total</th>
+                  <th>Supplier</th><th>Department</th><th>Section</th><th>Expected</th><th className="num">Qty</th><th className="num">Grand Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -322,17 +355,22 @@ export default function POList() {
                     <td className="mono"><span className="po-no">{p.po_number}</span></td>
                     <td>{new Date(p.po_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                     <td><span className="chip">v{p.version}</span></td>
-                    <td><StatusChip status={p.status} /></td>
+                    <td>
+                      <StatusChip status={p.status} />
+                      {p.is_overdue && <span className="chip st-overdue" title="Past expected delivery date">Overdue</span>}
+                      {p.status === 'draft' && p.rejected_at && <span className="chip st-rejected" title="Rejected by approver — correct and resubmit">Rejected</span>}
+                    </td>
                     <td><span className="cell-strong" title={p.supplier_name}>{p.supplier_name}</span></td>
                     <td title={p.department_name}>{p.department_name}</td>
                     <td title={p.section_name}>{p.section_name}</td>
+                    <td>{p.expected_delivery_date ? new Date(p.expected_delivery_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
                     <td className="num">{p.total_quantity}</td>
                     <td className="num"><Money value={p.grand_total} /></td>
                   </tr>
                 ))}
                 {!rows.length && (
                   <tr>
-                    <td colSpan={9}>
+                    <td colSpan={10}>
                       <div className="polist-empty">
                         <Icon name="search" size={30} />
                         <span>{hasActiveFilters ? 'No purchase orders match the active filters.' : 'No purchase orders in your authorized scope yet.'}</span>

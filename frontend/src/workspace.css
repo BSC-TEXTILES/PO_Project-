@@ -266,3 +266,30 @@ html[data-theme='dark'] table.grid th, html[data-theme='dark'] table.grid tbody 
 .import-mapping { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px; }
 .import-page .page-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .import-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-top: 16px; font-size: .875rem; }
+
+/* ── Purchase-order status summary (dashboard + register) ───────────────── */
+.po-status-panel { margin-bottom: 20px; padding: 18px 20px; border-radius: 12px; }
+.po-status-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.po-status-head h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
+.po-summary-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.po-status-panel .po-summary-grid { margin-bottom: 0; }
+.po-sum-card { text-align: left; text-decoration: none; color: inherit; cursor: pointer; min-height: 0; }
+.po-sum-card .st-val { font-size: 24px; }
+.po-sum-card.warn { border-left: 3px solid #d97706; }
+.po-sum-card.bad { border-left: 3px solid #dc2626; }
+.po-sum-card.ok { border-left: 3px solid #16a34a; }
+.po-sum-card.value { cursor: default; background: #f8fafc; }
+a.po-sum-card.value { cursor: pointer; }
+.po-sum-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip.st-overdue { background: #fff7ed; color: #c2410c; margin-left: 6px; }
+.chip.st-rejected { background: #fef2f2; color: #b91c1c; margin-left: 6px; }
+.alert.warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.po-actions { flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) {
+  .po-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .po-sum-card .st-val { font-size: 20px; }
+  .po-actions .btn { flex: 1 1 calc(50% - 8px); justify-content: center; }
+}
+@media print {
+  .sidebar, .topbar, .po-actions, .breadcrumbs, .po-status-panel { display: none !important; }
+}

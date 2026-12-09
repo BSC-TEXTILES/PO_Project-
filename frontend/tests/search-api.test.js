@@ -11,7 +11,7 @@ async function run(user, q = 'cotton') {
 }
 beforeEach(() => { query.mockResolvedValue({ rows: [] }); });
 it('global search does not query or disclose any module without permission', async () => {
-  expect(await run({ permissions: [], divisionIds: [] })).toEqual({ data: { purchaseOrders: [], products: [], suppliers: [], users: [] } });
+  expect(await run({ permissions: [], divisionIds: [] })).toEqual({ data: { purchaseOrders: [], products: [], suppliers: [], locations: [], users: [] } });
   expect(query).not.toHaveBeenCalled();
 });
 it('order search enforces both division and assigned section scope', async () => {
@@ -36,4 +36,12 @@ it('catalogue search restricts assigned sections and does not expose users', asy
 it('short searches do not issue database queries', async () => {
   await run({ isSuperAdmin: true }, 'a');
   expect(query).not.toHaveBeenCalled();
+});
+it('location search requires locations.view and excludes archived locations', async () => {
+  await run({ permissions: ['masters.view'], divisionIds: ['division-test'] });
+  expect(query.mock.calls.some(([sql]) => /FROM locations/.test(sql))).toBe(false);
+  query.mockClear();
+  await run({ permissions: ['locations.view'], divisionIds: ['division-test'] });
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(query.mock.calls[0][0]).toContain("status <> 'archived'");
 });

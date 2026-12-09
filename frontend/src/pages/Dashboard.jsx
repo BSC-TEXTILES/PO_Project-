@@ -7,6 +7,7 @@ import Icon from '../components/Icon.jsx';
 import StatusChip from '../components/StatusChip.jsx';
 import DateRangeBar from '../components/DateRangeBar.jsx';
 import { DashboardSkeleton } from '../components/Skeletons.jsx';
+import POStatusSummary from '../components/POStatusSummary.jsx';
 
 function fmtTime(d) {
   if (!d) return '';
@@ -467,13 +468,13 @@ function MainDashboard() {
           <div className="ent-kpi-sub">Total Value: <strong>{inrCompact(kpis.total_value)}</strong></div>
         </Link>
 
-        <Link to="/purchase-orders?status=received" className="ent-kpi-card ok">
+        <Link to="/purchase-orders?status=received,closed" className="ent-kpi-card ok">
           <div className="ent-kpi-label"><span>Received & Closed</span><span>↗</span></div>
           <div className="ent-kpi-val">{completedOrders.toLocaleString('en-IN')}</div>
           <div className="ent-kpi-sub">{workPct.toFixed(0)}% of total orders completed</div>
         </Link>
 
-        <Link to="/purchase-orders?status=issued" className="ent-kpi-card info">
+        <Link to="/purchase-orders?status=issued,partially_received" className="ent-kpi-card info">
           <div className="ent-kpi-label"><span>Issued / In Transit</span><span>↗</span></div>
           <div className="ent-kpi-val">{inProgressOrders.toLocaleString('en-IN')}</div>
           <div className="ent-kpi-sub">Active orders awaiting delivery</div>
@@ -485,6 +486,15 @@ function MainDashboard() {
           <div className="ent-kpi-sub">{Number(workProgress.drafts || 0)} drafts awaiting submission</div>
         </Link>
       </div>
+
+      {/* Purchase-order status: one click per status to the filtered register */}
+      {hasPermission('po.view') && (
+        <POStatusSummary params={{
+          ...(dateState.from ? { from: dateState.from } : {}),
+          ...(dateState.to ? { to: dateState.to } : {}),
+          ...(selectedSectionId ? { sectionId: selectedSectionId } : {}),
+        }} />
+      )}
 
       {/* Store Branch Performance (Belagavi, Davanagere, Shivamogga) */}
       <div className="card" style={{ marginBottom: 20, padding: '18px 20px', borderRadius: 12 }}>

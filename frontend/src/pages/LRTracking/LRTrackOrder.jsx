@@ -17,7 +17,7 @@ export default function LRTrackOrder() {
   const [error, setError] = useState(null);
 
   // Filters
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('q') || '');
   const [statusFilter, setStatusFilter] = useState('all');
   const [destFilter, setDestFilter] = useState('all');
   const [transporterFilter, setTransporterFilter] = useState('all');

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import path from 'node:path';
 import { query, withTransaction, pool, newId } from '../config/db.js';
 import { authenticate, requirePermission, requireAnyPermission, scopeDivision } from '../middleware/auth.js';
-import { badRequest, notFoundError, ah } from '../utils/httpError.js';
+import { badRequest, forbidden, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 import { upload, publicUrl, removeStored, uploadsDir, fileStorageKey } from '../utils/storage.js';
 
@@ -12,6 +12,9 @@ const r = Router();
 r.use(authenticate);
 // Product images: master-data managers or anyone allowed to edit products.
 const PRODUCT_IMAGES = requireAnyPermission(['masters.manage', 'products.edit']);
+// PO documents: reading needs po.view; attaching needs a role that works on the PO.
+const PO_DOCS_VIEW = requirePermission('po.view');
+const PO_DOCS_UPLOAD = requireAnyPermission(['po.create', 'po.edit', 'po.issue', 'approvals.act', 'receipt.create', 'lr.manage']);
 
 function filePayload(file) {
   const storageKey = fileStorageKey(file.path);
@@ -92,7 +95,7 @@ r.delete('/products/:productId/images/:imageId', PRODUCT_IMAGES, ah(async (req, 
 }));
 
 // ---------- PURCHASE ORDER ATTACHMENTS (any file type) ----------
-r.get('/purchase-orders/:id/attachments', ah(async (req, res) => {
+r.get('/purchase-orders/:id/attachments', PO_DOCS_VIEW, ah(async (req, res) => {
   const po = (await query(`SELECT division_id FROM purchase_orders WHERE id=$1`, [req.params.id])).rows[0];
   if (!po) throw notFoundError('Purchase order not found');
   scopeDivision(req, po.division_id);
@@ -104,9 +107,9 @@ r.get('/purchase-orders/:id/attachments', ah(async (req, res) => {
   res.json({ data: rows.map((x) => ({ ...x, url: publicUrl(x.storage_key) })) });
 }));
 
-r.post('/purchase-orders/:id/attachments', upload.array('files', 20), ah(async (req, res) => {
+r.post('/purchase-orders/:id/attachments', PO_DOCS_UPLOAD, upload.array('files', 20), ah(async (req, res) => {
   const po = (await query(`SELECT id, division_id FROM purchase_orders WHERE id=$1`, [req.params.id])).rows[0];
-  if (!po) throw badRequest('Purchase order not found');
+  if (!po) throw notFoundError('Purchase order not found');
   scopeDivision(req, po.division_id);
   if (!req.files?.length) throw badRequest('files are required (multipart field "files")');
   const saved = await withTransaction(async (client) => {
@@ -134,8 +137,8 @@ r.delete('/attachments/:id', ah(async (req, res) => {
   const row = (await query(`SELECT * FROM attachments WHERE id=$1`, [req.params.id])).rows[0];
   if (!row) throw notFoundError('Attachment not found');
   if (row.entity_type === 'purchase_order') scopeDivision(req, (await query(`SELECT division_id FROM purchase_orders WHERE id=$1`, [row.entity_id])).rows[0]?.division_id);
-  if (String(row.uploaded_by) !== req.user.id && !req.user.isSuperAdmin && !req.user.permissions.includes('po.approve')) {
-    throw badRequest('Only the uploader, an approver or a super admin can remove an attachment');
+  if (String(row.uploaded_by) !== req.user.id && !req.user.isSuperAdmin && !req.user.permissions.includes('approvals.act')) {
+    throw forbidden('Only the uploader, an approver or a super admin can remove an attachment');
   }
   await query(`DELETE FROM attachments WHERE id=$1`, [req.params.id]);
   removeStored(row.storage_key);

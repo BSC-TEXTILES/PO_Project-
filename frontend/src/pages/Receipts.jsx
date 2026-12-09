@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import api, { errMessage } from '../api.js';
 import StatusChip from '../components/StatusChip.jsx';
 import Modal from '../components/Modal.jsx';
@@ -15,6 +15,7 @@ export default function Receipts() {
   const [pending, setPending] = useState([]); // [{po_item_id, sku, product_name, colour_name, ordered_qty, accepted_qty, pending_qty, received, damaged, rejected}]
   const [header, setHeader] = useState({ deliveryDate: '', invoiceNumber: '', invoiceDate: '', remarks: '' });
   const [busy, setBusy] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const load = useCallback(() => {
     setLoading(true);
@@ -25,13 +26,27 @@ export default function Receipts() {
   }, []);
   useEffect(load, [load]);
 
-  function openCreate() {
+  function openCreate(preselectPoId) {
     setError('');
-    Promise.all([api.get('/purchase-orders', { params: { status: 'issued', pageSize: 100 } }),
-                 api.get('/purchase-orders', { params: { status: 'partially_received', pageSize: 100 } })])
-      .then(([a, b]) => { setOpenPOs([...(a.data.data || []), ...(b.data.data || [])]); setCreating(true); })
+    api.get('/purchase-orders', { params: { status: 'issued,partially_received', pageSize: 100 } })
+      .then((r) => {
+        const list = r.data.data || [];
+        setOpenPOs(list);
+        setCreating(true);
+        if (preselectPoId && list.some((p) => p.id === preselectPoId)) choosePO(preselectPoId);
+        else if (preselectPoId) setError('This purchase order is not open for receiving (it must be issued or partially received).');
+      })
       .catch((e) => setError(errMessage(e)));
   }
+
+  // "Receive goods" on a PO links here with ?poId=… — open the form for that PO.
+  useEffect(() => {
+    const poId = searchParams.get('poId');
+    if (!poId) return;
+    openCreate(poId);
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function choosePO(poId) {
     setSelectedPO(poId);
@@ -69,7 +84,7 @@ export default function Receipts() {
 
       <div className="panel">
         <div className="row" style={{ marginBottom: 12 }}>
-          <button className="btn primary" onClick={openCreate}>+ New Receipt</button>
+          <button className="btn primary" onClick={() => openCreate()}>+ New Receipt</button>
         </div>
         {loading && !rows.length ? (
           <TableSkeleton rows={6} columns={8} />
