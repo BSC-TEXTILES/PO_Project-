@@ -102,7 +102,7 @@ export default function Chat() {
   return (
     <div className="page">
       <h1 className="page-title">Team Chat</h1>
-      <p className="page-sub">Division-scoped team communication — live, persisted and auditable (§18) {live ? '· 🟢 live' : '· 🟡 reconnecting…'}</p>
+      <p className="page-sub">Team chat for your division. Messages arrive live and are saved. {live ? '· 🟢 connected' : '· 🟡 reconnecting…'}</p>
       {error && <div className="alert error">{error}</div>}
 
       <div className="panel chat-panel">

@@ -79,7 +79,7 @@ export default function Approvals() {
       {acting && (
         <Modal title={`${acting.action.replace('_', ' ')} — PO ${acting.poNumber}`} onClose={() => setActing(null)}>
           {['rejected', 'send_back'].includes(acting.action) && (
-            <p className="muted" style={{ marginTop: 0 }}>A reason/comment is mandatory (RB-012).</p>
+            <p className="muted" style={{ marginTop: 0 }}>You must give a reason for this action.</p>
           )}
           <label className="field">
             <span className="field-label">Comments {['rejected', 'send_back'].includes(acting.action) ? '(required)' : '(optional)'}</span>

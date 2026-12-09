@@ -61,7 +61,7 @@ export default function Calendar() {
       <div className="row" style={{ alignItems: 'baseline' }}>
         <div className="grow">
           <h1 className="page-title">PO Calendar</h1>
-          <p className="page-sub">Purchase orders day-wise — click any date to see exactly what was ordered that day (§16)</p>
+          <p className="page-sub">Purchase orders by date. Click a date to see what was ordered that day.</p>
         </div>
         <div className="cal-nav">
           <button className="btn sm" onClick={() => shift(-1)}><Icon name="chevronLeft" size={14} /></button>

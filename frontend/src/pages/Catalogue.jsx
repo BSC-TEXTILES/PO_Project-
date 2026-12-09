@@ -134,7 +134,7 @@ export default function Catalogue() {
   return (
     <div className="page">
       <h1 className="page-title">Product Catalogue</h1>
-      <p className="page-sub">{total.toLocaleString('en-IN')} products across every department — brand, manufacturer and provider visible for informed choosing (§10)</p>
+      <p className="page-sub">{total.toLocaleString('en-IN')} products across every department. Each row shows the brand, the manufacturer and the provider so you can choose with full details.</p>
       {error && <div className="alert error">{error}</div>}
 
       <div className="panel">

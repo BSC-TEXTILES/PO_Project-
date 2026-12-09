@@ -79,7 +79,7 @@ export default function Receipts() {
   return (
     <div className="page">
       <h1 className="page-title">Receiving & Goods Receipt</h1>
-      <p className="page-sub">Five-quantity model against issued POs — partial receipt is first-class (§15, RB-013)</p>
+      <p className="page-sub">Record the goods that arrive against issued purchase orders. You can receive a part of an order now and the rest later.</p>
       {error && <div className="alert error">{error}</div>}
 
       <div className="panel">

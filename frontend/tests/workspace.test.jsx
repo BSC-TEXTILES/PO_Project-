@@ -79,12 +79,20 @@ it('busy dialogs cannot be dismissed during an operation', () => {
 });
 
 it('navigation shows permitted modules and filters their names', async () => {
+  // The user may open purchase orders and logistics, but nothing else.
+  auth.user.permissions = ['po.view', 'lr.view'];
   mount(<Sidebar collapsed={false} onToggle={() => {}} onCloseMobile={() => {}} />);
   expect(screen.getByRole('link', { name: 'Purchase Orders' })).toBeTruthy();
   expect(screen.queryByRole('link', { name: 'Users & Roles' })).toBeNull();
   await userEvent.type(screen.getByRole('textbox', { name: 'Find a module' }), 'tracking');
   expect(screen.queryByRole('link', { name: 'Purchase Orders' })).toBeNull();
   expect(screen.getByRole('link', { name: 'LR Tracking' })).toBeTruthy();
+});
+
+it('navigation hides modules the user has no permission for', () => {
+  mount(<Sidebar collapsed={false} onToggle={() => {}} onCloseMobile={() => {}} />);
+  expect(screen.getByRole('link', { name: 'Purchase Orders' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'LR Tracking' })).toBeNull();
 });
 
 it('products ignore a slow response for an older filter', async () => {

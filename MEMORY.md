@@ -123,6 +123,15 @@
 - Distributions `frontend/dist`, `backend/dist`, `public`, `backend/public` and `dist` were re-copied after the build: 57 identical assets and one identical `index.html` in each.
 - Still open: the production database rejects the configured account (`ER_ACCESS_DENIED_ERROR`), so migration 010 and all runtime checks are unproven on the live server.
 
+## UI readability pass (9 December 2026)
+
+- **Blocking profile popup.** `ProfileModal` was rendered for every account without `profileUpdatedAt` and passed `onComplete` (an undefined prop) as its close handler. The close button and Escape called `undefined`, and the popup returned on the next render, so no page could be used. `App.jsx` now keeps a dismissal flag and passes a real handler; the popup has a **“Do this later”** button and remembers the dismissal for the browser session (`sessionStorage` flag, UI state only).
+- **Internal codes shown to users.** Page subtitles and hints printed FRS/rule codes (`§10`, `§15`, `§17.1`, `RB-005`, `RB-012`, `RB-013`, `RB-016`, `RB-017`, `SC-8`). These are removed from user-visible text in Catalogue, Calendar, Audit Trail, Chat, Masters, PO Details, Receipts and Approvals. Keep such codes in code comments and docs only.
+- `Sizes` now prints “1 size” / “12 sizes” instead of “1 sizes”.
+- The sidebar permission filter added in `c917f4f` made the navigation test fail (its test user had only `po.view`, so `LR Tracking` could not appear). The test now grants `lr.view` for the name-filter case and a new test asserts that a module without permission stays hidden. Frontend suite: 26 tests.
+- All app routes were opened in the browser with the seeded admin account: no error banner on any page. Checked visually: dashboard, purchase orders, create purchase order, catalogue, masters, sizes, receipts.
+
+
 
 ## LR Tracking / Logistics module (9 December 2026)
 

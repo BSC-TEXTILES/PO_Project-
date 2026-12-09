@@ -39,7 +39,7 @@ export default function Sizes() {
       {error && <div className="alert error">{error}</div>}
       {grouped.map((g) => (
         <div className="panel" key={g.id}>
-          <h3>{g.name} <span style={{ fontWeight: 400, color: '#6b7280', fontSize: 12 }}>({g.sizes.length} sizes)</span></h3>
+          <h3>{g.name} <span style={{ fontWeight: 400, color: '#6b7280', fontSize: 12 }}>({g.sizes.length} {g.sizes.length === 1 ? 'size' : 'sizes'})</span></h3>
           <div className="tag-list">
             {g.sizes.map((s) => (
               <span key={s.id} className="tag">{s.label}{s.numeric_value ? ` (${s.numeric_value})` : ''}</span>

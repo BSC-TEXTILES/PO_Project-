@@ -103,7 +103,7 @@ export default function Masters({ initialTab }) {
   return (
     <div className="page">
       <h1 className="page-title">Master Data</h1>
-      <p className="page-sub">Configuration-driven masters — no code changes needed to evolve the catalogue (§7, §8)</p>
+      <p className="page-sub">Master data for the product catalogue. Add or edit brands, categories, colours, sizes and other lists here — no code change is needed.</p>
       {error && <div className="alert error">{error}</div>}
 
       <div className="tabs">
@@ -211,7 +211,7 @@ export default function Masters({ initialTab }) {
 
         {tab === 'Colours' && (
           <table className="grid">
-            <thead><tr><th>Code</th><th>Name</th><th>Family</th><th>Swatch</th><th>Custom (RB-016)</th></tr></thead>
+            <thead><tr><th>Code</th><th>Name</th><th>Family</th><th>Swatch</th><th>Custom</th></tr></thead>
             <tbody>
               {rows.map((c) => (
                 <tr key={c.id}>
@@ -308,7 +308,7 @@ export default function Masters({ initialTab }) {
           {tab === 'Brands' && (
             <>
               {!editing.id && <div className="fields-2">
-                <Field label="Brand number" hint="RB-005: distinct from serial"><input value={form.brandNumber || ''} onChange={(e) => setForm({ ...form, brandNumber: e.target.value })} /></Field>
+                <Field label="Brand number" hint="A number that identifies the brand. It is not the serial number."><input value={form.brandNumber || ''} onChange={(e) => setForm({ ...form, brandNumber: e.target.value })} /></Field>
                 <Field label="Brand serial number"><input value={form.brandSerial || ''} onChange={(e) => setForm({ ...form, brandSerial: e.target.value })} /></Field>
               </div>}
               <Field label="Brand name"><input value={form.brandName || ''} onChange={(e) => setForm({ ...form, brandName: e.target.value })} /></Field>
@@ -338,7 +338,7 @@ export default function Masters({ initialTab }) {
           {tab === 'Colours' && (
             <div className="row">
               <div className="grow">
-                <Field label="Colour name" hint="Case-insensitive duplicate check (§9.2); flagged custom (RB-016)">
+                <Field label="Colour name" hint="Two colours cannot have the same name. Upper and lower case count as the same. A new colour is marked as custom.">
                   <input value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                 </Field>
               </div>

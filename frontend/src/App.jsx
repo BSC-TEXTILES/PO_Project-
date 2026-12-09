@@ -106,9 +106,16 @@ export default function App() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('poms_sidebar') === '1');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  // Profile onboarding prompt: shown once per session, and the user can close
-  // it or say "later" so it never blocks a working page.
-  const [profilePromptDismissed, setProfilePromptDismissed] = useState(false);
+  // Profile onboarding prompt: shown once per browser session, and the user can
+  // close it or say "later" so it never blocks a working page. The dismissal is
+  // UI state only (one flag, cleared when the browser session ends).
+  const [profilePromptDismissed, setProfilePromptDismissed] = useState(
+    () => sessionStorage.getItem('poms_profile_prompt_dismissed') === '1',
+  );
+  const dismissProfilePrompt = () => {
+    try { sessionStorage.setItem('poms_profile_prompt_dismissed', '1'); } catch { /* storage blocked */ }
+    setProfilePromptDismissed(true);
+  };
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -166,7 +173,7 @@ export default function App() {
         <main className="content" id="main-content" tabIndex={-1}>
           {/* Mandatory profile completion for admin-created accounts */}
           {user && !user.profileUpdatedAt && !profilePromptDismissed && (
-            <ProfileModal onComplete={() => setProfilePromptDismissed(true)} />
+            <ProfileModal onComplete={dismissProfilePrompt} />
           )}
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={<PageSkeleton />}>

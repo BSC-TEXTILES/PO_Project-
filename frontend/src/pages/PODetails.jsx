@@ -422,7 +422,7 @@ export default function PODetails() {
         </div>
 
         <div className="panel grow" style={{ minWidth: 300 }}>
-          <h3>Commercials (server-computed, RB-017)</h3>
+          <h3>Commercials</h3>
           <table className="grid">
             <tbody>
               <tr><td className="muted">Line items / Total units</td><td className="num">{(po.items || []).length} items · {totalOrderedQty} units</td></tr>
@@ -591,7 +591,7 @@ export default function PODetails() {
             </div>
           ))}
           {!po.receipts?.length && <p className="muted">No receipts yet.</p>}
-          <h3 className="mt">Timeline (§17.3)</h3>
+          <h3 className="mt">Timeline</h3>
           <ul className="timeline">
             {po.timeline?.map((t, i) => (
               <li key={i}>
@@ -629,7 +629,7 @@ export default function PODetails() {
 
       {actModal && (
         <Modal title={`${actModal.replace(/_/g, ' ')} — ${po.po_number}`} onClose={() => setActModal(null)}>
-          {['rejected', 'send_back'].includes(actModal) && <p className="muted" style={{ marginTop: 0 }}>Reason is mandatory (RB-012).</p>}
+          {['rejected', 'send_back'].includes(actModal) && <p className="muted" style={{ marginTop: 0 }}>You must give a reason.</p>}
           <label className="field">
             <span className="field-label">Comments</span>
             <textarea rows={4} value={comments} onChange={(e) => setComments(e.target.value)} />

@@ -22,7 +22,7 @@ export default function AuditLogs() {
   return (
     <div className="page">
       <h1 className="page-title">Audit Trail</h1>
-      <p className="page-sub">Immutable event stream — user, timestamp, action and before/after state (§17.1, SC-8)</p>
+      <p className="page-sub">A permanent record of every action. Each entry shows who did it, when, and the values before and after the change. Entries cannot be edited or deleted.</p>
       {error && <div className="alert error">{error}</div>}
 
       <div className="panel">
