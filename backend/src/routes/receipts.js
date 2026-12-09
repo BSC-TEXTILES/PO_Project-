@@ -105,7 +105,10 @@ r.post('/', requirePermission('receipt.create'), ah(async (req, res) => {
     }
 
     if (post) await postReceipt(client, rc, po, req);
-    return rc;
+    // Re-read after posting: postReceipt flips status to 'posted' and the caller
+    // must see that state, not the pre-post row.
+    const { rows: [saved] } = await client.query(`SELECT * FROM receipts WHERE id=$1`, [rc.id]);
+    return saved;
   });
   res.status(201).json({ data: receipt });
 }));

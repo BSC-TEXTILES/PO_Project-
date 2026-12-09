@@ -58,6 +58,16 @@
 - **Root Cause**: `POST /api/colours` derived the unique `code` from `name` truncated to 12 characters, so `"Navy Blue Premium …"` and `"Navy Blue Deluxe …"` both became `NAVY-BLUE-PR`.
 - **Resolution**: the code is now slugged from the whole name (32 chars) with the first free numeric suffix when taken; an explicitly supplied duplicate code returns a readable 400 instead of a raw duplicate-key error.
 
+### 1.11 Stale Bundles in `backend/dist`, `dist` and `backend/public` (deploy served old code)
+- **Problem**: the three distribution folders held **220** hashed asset files (three or more builds of every page) while a fresh build produces **56**. `app.js` registers the first candidate folder that contains `index.html`, so a deploy could serve an old bundle, and React lazy chunks could load code that no longer exists.
+- **Resolution**: all three folders were emptied and re-synced from `frontend/dist` (`56` assets each, identical names).
+- **Invariant**: after every `npm run build --prefix frontend`, replace — do not merge — the contents of `backend/dist`, `dist` and `backend/public`.
+
+### 1.12 Receipt Response Reported the Pre-Post Status (`status: "draft"` on a posted receipt)
+- **Problem**: `POST /api/receipts` with `post: true` posted the receipt and increased inventory, but the JSON body returned `status: "draft"`, so the UI showed an unposted receipt until a reload.
+- **Root Cause**: `receipts.js` read the receipt row, called `postReceipt()` (which sets `status='posted'` and reconciles the PO), then returned the row it had read **before** the update.
+- **Resolution**: the row is re-read after `postReceipt()` and that saved row is returned (`backend/src/routes/receipts.js`). Verified: `POST /api/receipts` now answers `status: "posted"`, stock goes `0 → 5`, and the PO moves to `received`.
+
 ---
 
 ## 2. Core Architectural Invariants (DO NOT VIOLATE)
