@@ -26,7 +26,6 @@ const Masters = lazy(() => import('./pages/Masters.jsx'));
 const Catalogue = lazy(() => import('./pages/Catalogue.jsx'));
 const CollectionView = lazy(() => import('./pages/CollectionView.jsx'));
 const Calendar = lazy(() => import('./pages/Calendar.jsx'));
-const Chat = lazy(() => import('./pages/Chat.jsx'));
 const Users = lazy(() => import('./pages/Users.jsx'));
 const Reports = lazy(() => import('./pages/Reports.jsx'));
 const BrandWiseDashboard = lazy(() => import('./pages/BrandWiseDashboard.jsx'));
@@ -107,6 +106,9 @@ export default function App() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('poms_sidebar') === '1');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Profile onboarding prompt: shown once per session, and the user can close
+  // it or say "later" so it never blocks a working page.
+  const [profilePromptDismissed, setProfilePromptDismissed] = useState(false);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -163,7 +165,9 @@ export default function App() {
         <Topbar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} onOpenMobile={() => setMobileMenuOpen(true)} />
         <main className="content" id="main-content" tabIndex={-1}>
           {/* Mandatory profile completion for admin-created accounts */}
-          {user && !user.profileUpdatedAt && <ProfileModal />}
+          {user && !user.profileUpdatedAt && !profilePromptDismissed && (
+            <ProfileModal onComplete={() => setProfilePromptDismissed(true)} />
+          )}
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={<PageSkeleton />}>
               <Routes>
@@ -205,7 +209,7 @@ export default function App() {
                 <Route path="/suppliers" element={<RequireAuth permission="masters.view"><Masters key="suppliers" initialTab="Suppliers" /></RequireAuth>} />
                 <Route path="/catalogue" element={<RequireAuth permission="catalogue.view"><Catalogue /></RequireAuth>} />
                 <Route path="/collection/:deptKey" element={<RequireAuth permission="catalogue.view"><CollectionView /></RequireAuth>} />
-                <Route path="/chat" element={<RequireAuth permission="chat.view"><Chat /></RequireAuth>} />
+                <Route path="/chat" element={<Navigate to="/dashboard" replace />} />
                 <Route path="/users" element={<RequireAuth permission="users.manage"><Users /></RequireAuth>} />
                 <Route path="/reports" element={<RequireAuth permission="reports.view"><Reports /></RequireAuth>} />
                 <Route path="/brand-wise" element={<RequireAuth permission="reports.view"><BrandWiseDashboard /></RequireAuth>} />

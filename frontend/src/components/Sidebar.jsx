@@ -56,7 +56,6 @@ const SECTIONS = [
       { to: '/videos', label: 'Media', icon: 'video', permission: 'videos.view' },
       { to: '/import-data', label: 'Import Data', icon: 'reports', permission: 'import.manage' },
       { to: '/export-data', label: 'Export Data', icon: 'reports', permission: 'reports.export', hiddenRoles: ['purchase_executive'] },
-      { to: '/chat', label: 'Team Chat', icon: 'chat', permission: 'chat.view' },
       { to: '/masters', label: 'Masters', icon: 'masters', permission: 'masters.view', hiddenRoles: ['purchase_executive'] },
       { to: '/attachments', label: 'Attachments', icon: 'catalogue', permission: 'attachments.view', hiddenRoles: ['purchase_executive'] },
     ],

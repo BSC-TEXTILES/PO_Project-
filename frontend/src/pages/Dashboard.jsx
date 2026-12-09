@@ -54,7 +54,6 @@ const ROUTE_NAMES = [
   [/^\/receipts/, 'Receiving'],
   [/^\/calendar/, 'PO Calendar'],
   [/^\/catalogue/, 'Catalogue'],
-  [/^\/chat/, 'Team Chat'],
   [/^\/videos/, 'Videos'],
   [/^\/settings/, 'Settings'],
   [/^\/pricing/, 'Pricing'],

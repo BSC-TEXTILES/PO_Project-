@@ -114,7 +114,6 @@ export default function ProfileModal({ onComplete }) {
       title="Complete Your Profile"
       onClose={onComplete}
       wide
-      showClose={false}
     >
       <div style={{ padding: '8px 0' }}>
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
@@ -217,6 +216,9 @@ export default function ProfileModal({ onComplete }) {
           </div>
 
           <div style={{ marginTop: 20, display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
+            <button type="button" className="btn ghost" onClick={() => onComplete?.()}>
+              Do this later
+            </button>
             <button type="submit" className="btn primary profile-save-btn" disabled={saving || !form.fullName?.trim()} style={{ minWidth: 160 }}>
               {saving ? 'Completing Profile…' : 'Complete Profile & Continue'}
             </button>
@@ -224,7 +226,8 @@ export default function ProfileModal({ onComplete }) {
         </form>
 
         <div className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 16 }}>
-          Your profile is incomplete. Please fill in the details above to continue.
+          Your profile is incomplete. Add your details now, or choose “Do this later” and
+          finish it from your profile page at any time.
         </div>
       </div>
     </Modal>

@@ -6,7 +6,6 @@ import Modal from '../components/Modal.jsx';
 import Icon from '../components/Icon.jsx';
 import CollectionIcon from '../components/CollectionIcon.jsx';
 import ProductGallery from '../components/ProductGallery.jsx';
-import Chat from './Chat.jsx';
 
 
 
