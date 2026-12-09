@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import api, { errMessage } from '../api.js';
@@ -19,6 +19,20 @@ export default function Login() {
   const [otp, setOtp] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [notice] = useState(() => sessionStorage.getItem('poms_logout_reason') || '');
+  // Demo accounts (one per role) are sent by the server only in demo mode.
+  const [demoAccounts, setDemoAccounts] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    api.get('/settings/public')
+      .then(({ data }) => { if (alive && data?.demoMode && Array.isArray(data.demoAccounts)) setDemoAccounts(data.demoAccounts); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  function pickDemo(account) {
+    setEmail(account.email);
+    setPassword(account.password);
+    setError('');
+  }
   async function submit(event) {
     event.preventDefault();
     if (pending.current) return;
@@ -70,6 +84,18 @@ export default function Login() {
             <button type="submit" className="btn primary auth-submit" disabled={busy}>{busy ? 'Please wait…' : mfaUserId ? 'Verify and sign in' : 'Sign in'}</button>
             {mfaUserId && <button type="button" className="btn ghost auth-submit" disabled={busy} onClick={() => { setMfaUserId(null); setOtp(''); setError(''); }}>Back to sign in</button>}
           </form>
+          {!mfaUserId && demoAccounts.length > 0 && (
+            <section className="demo-accounts" aria-label="Demo accounts">
+              <div className="demo-accounts-head"><strong>Demo mode</strong><span>Pick a role to fill in its login, then sign in. Each account sees only what its role allows.</span></div>
+              <div className="demo-accounts-grid">
+                {demoAccounts.map(a => (
+                  <button type="button" key={a.email} className={`demo-account${email === a.email ? ' active' : ''}`} onClick={() => pickDemo(a)} aria-pressed={email === a.email}>
+                    <b>{a.label}</b><span>{a.email}</span><code>{a.password}</code>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           {!mfaUserId && <p className="auth-register">New to the team? <Link to="/signup">Create an account</Link></p>}
           <footer className="auth-legal"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of use</Link></footer>
         </div>

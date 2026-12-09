@@ -187,4 +187,5 @@ Receiving goods (`POST /api/receipts`) moves the PO to `partially_received` / `r
 ### GET `/api/settings/public`
 - **Auth**: Public (no token) — registered before the auth middleware.
 - **Description**: Flags the login/tracking bootstrap needs before a session exists. Exposes no private data.
-- **Response `200 OK`**: `{ "demoMode": false, "demoAccounts": [] }` (`demoMode` follows the `DEMO_MODE` environment variable).
+- **Response `200 OK`**: `{ "demoMode": true, "demoAccounts": [{ "role": "super_admin", "label": "Super Admin", "email": "admin@bsc.local", "password": "Admin@123" }, …] }` — one entry per role (11). Sent with `Cache-Control: no-store`.
+- `demoMode` comes from `isDemoMode()` in `backend/src/utils/demoMode.js`: `DEMO_MODE=true|false` wins; when it is unset, demo mode is on unless `NODE_ENV=production`. When demo mode is off, `demoAccounts` is always `[]`.

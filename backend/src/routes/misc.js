@@ -3,6 +3,7 @@ import { query, pool } from '../config/db.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 import { badRequest, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
+import { isDemoMode, publicDemoAccounts } from '../utils/demoMode.js';
 const r = Router();
 
 // Public boot flags for the unauthenticated login/tracking page (the response
@@ -10,8 +11,9 @@ const r = Router();
 // of the /api routers: every router mounted at '/api' runs authenticate() for
 // all /api requests that pass through it, which would shadow this route.
 export function publicSettings(req, res) {
-  const demoMode = String(process.env.DEMO_MODE ?? '').toLowerCase() === 'true';
-  res.json({ demoMode, demoAccounts: [] });
+  const demoMode = isDemoMode();
+  res.set('Cache-Control', 'no-store');
+  res.json({ demoMode, demoAccounts: publicDemoAccounts() });
 }
 r.get('/settings/public', publicSettings);
 

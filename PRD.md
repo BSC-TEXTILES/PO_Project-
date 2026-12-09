@@ -37,6 +37,7 @@ BSC Textiles operates large retail outlets and manufacturing fulfillment centers
 
 ### Module 1: Authentication & Identity Management
 - **REQ-AUTH-001**: User login with email, password, and anti-bot SVG CAPTCHA.
+- **REQ-AUTH-005**: In demo mode only (`DEMO_MODE`), the login page lists one demo login per role; selecting one fills in the email and password. Each demo account keeps its role permissions (RBAC). Hidden when demo mode is off.
 - **REQ-AUTH-002**: Stateless JWT issuance paired with stateful revocation tracking in `user_sessions`.
 - **REQ-AUTH-003**: Mandatory profile completion for newly provisioned user accounts prior to first application use.
 - **REQ-AUTH-004**: Multi-location scoping enabling users to view data specific to Belagavi (`BEL`), Davanagere (`DVG`), Shivamogga (`SHI`), or aggregate `All Locations`.

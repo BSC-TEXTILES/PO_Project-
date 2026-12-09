@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import { resolveDbConfig } from './dbConfig.js';
+import { isDemoMode, DEMO_ACCOUNTS } from '../utils/demoMode.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -346,6 +347,9 @@ export async function ensureMigrations() {
 
     // Ensure the default super admin always exists and can log in
     await ensureDefaultAdmin(conn);
+
+    // Demo mode only: make sure every role has its login-page demo account
+    if (isDemoMode()) await ensureDemoAccounts(conn);
   } catch (e) {
     console.warn(`⚠ Auto-migration error: ${e.message}`);
   } finally {
@@ -380,4 +384,35 @@ async function ensureDefaultAdmin(conn) {
   } catch (err) {
     console.warn(`⚠ Could not verify default admin: ${err.message}`);
   }
+}
+
+// Creates any missing demo account (one per role) with its role and division /
+// section scope. Existing accounts are never modified, so a changed password
+// or a deactivated user stays as the administrator left it.
+async function ensureDemoAccounts(conn) {
+  let created = 0;
+  for (const acc of DEMO_ACCOUNTS) {
+    try {
+      const [roleRows] = await conn.query('SELECT id FROM roles WHERE code = ?', [acc.role]);
+      if (!roleRows.length) continue; // roles not seeded yet
+      const username = acc.email.split('@')[0];
+      const [existing] = await conn.query('SELECT id FROM users WHERE email = ? OR username = ? LIMIT 1', [acc.email, username]);
+      if (existing.length) continue;
+      const id = crypto.randomUUID();
+      await conn.query(
+        `INSERT INTO users (id, email, username, password_hash, full_name, status) VALUES (?, ?, ?, ?, ?, 'active')`,
+        [id, acc.email, username, await bcrypt.hash(acc.password, 10), acc.fullName]);
+      await conn.query('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [id, roleRows[0].id]);
+      for (const code of acc.divisions || []) {
+        await conn.query('INSERT IGNORE INTO user_divisions (user_id, division_id) SELECT ?, id FROM divisions WHERE code = ?', [id, code]);
+      }
+      for (const code of acc.sections || []) {
+        await conn.query('INSERT IGNORE INTO user_sections (user_id, section_id) SELECT ?, id FROM sections WHERE code = ?', [id, code]);
+      }
+      created++;
+    } catch (err) {
+      console.warn(`⚠ Could not create demo account ${acc.email}: ${err.message}`);
+    }
+  }
+  if (created) console.log(`✓ Demo mode: created ${created} missing demo account(s)`);
 }

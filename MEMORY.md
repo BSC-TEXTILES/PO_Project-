@@ -106,6 +106,14 @@
 - The isolated frontend review harness uses empty responses and rejects mutations. Never deploy it or treat it as real-record verification.
 - Production readiness remains unverified; see `backend/docs/UI_UX_REDESIGN_REPORT.md` for test scope and remaining blockers.
 
+## Login demo accounts (9 December 2026)
+
+- The login page lists one demo login per role (11 roles) **only in demo mode**. Clicking a card fills in the email and password; the user still signs in normally.
+- Single source: `DEMO_ACCOUNTS` in `backend/src/utils/demoMode.js` (must match `backend/scripts/seed.js`). `GET /api/settings/public` returns them only when `isDemoMode()` is true.
+- In demo mode, `autoMigrate` → `ensureDemoAccounts` creates any **missing** demo user with its role and division/section scope. Existing users are never changed (a changed password stays changed).
+- Demo accounts are ordinary users: RBAC is enforced server-side exactly as for real users (verified: all 11 log in; only Super Admin gets 200 on `/api/users`; only Super Admin, Domain Admin and Auditor get 200 on `/api/audit-logs`).
+- **Invariant:** set `DEMO_MODE=false` on any live system, otherwise the passwords are shown publicly on the login page.
+
 ## Full verification pass (9 December 2026)
 
 - `backend/database/mysql/010_po_operations.sql` was still **PENDING** on the local test database. The PO reject/cancel/duplicate/remarks code (and `po.cancel`) fails with 500 until it is applied. Applied with `npm run db:migrate`; `npm run db:check` then reported no pending migration (75 tables).
