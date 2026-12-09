@@ -105,3 +105,13 @@
 - Import execution locks the existing history row and writes product changes, row outcomes and final history status within the transaction. No new schema was introduced by the UI redesign.
 - The isolated frontend review harness uses empty responses and rejects mutations. Never deploy it or treat it as real-record verification.
 - Production readiness remains unverified; see `backend/docs/UI_UX_REDESIGN_REPORT.md` for test scope and remaining blockers.
+
+## Full verification pass (9 December 2026)
+
+- `backend/database/mysql/010_po_operations.sql` was still **PENDING** on the local test database. The PO reject/cancel/duplicate/remarks code (and `po.cancel`) fails with 500 until it is applied. Applied with `npm run db:migrate`; `npm run db:check` then reported no pending migration (75 tables).
+- Any environment built before 010 must run `npm run db:migrate` before the PO operations endpoints are trusted.
+- Suites that passed on the migrated database: backend unit 24/24, http-readonly 23/23, CRUD e2e 70/70, role dashboards 72/72, PO lifecycle 62/62 (incl. reject, supplier confirm, remarks, cancel, duplicate), API sweep 77 GET routes x 3 users with **no 5xx**, project e2e 54/54, db-integrity all checks (102 FKs, 75 tables CHECK OK), frontend vitest 25/25, frontend build OK.
+- Frontend pages call 148 distinct API paths. A cross-check against the router table found one orphan: `frontend/src/pages/AuctionPage.jsx` calls `/api/auctions*` (four paths) that do not exist and the page has no route. It is dead code; it does not affect the running app.
+- Distributions `frontend/dist`, `backend/dist`, `public`, `backend/public` and `dist` were re-copied after the build: 57 identical assets and one identical `index.html` in each.
+- Still open: the production database rejects the configured account (`ER_ACCESS_DENIED_ERROR`), so migration 010 and all runtime checks are unproven on the live server.
+
