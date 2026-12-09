@@ -8,16 +8,17 @@ import { CardSkeleton } from './Skeletons.jsx';
 // register; `filter` becomes the register's query string (status may be a
 // comma-separated list).
 export const PO_SUMMARY_CARDS = [
-  { key: 'total', title: 'Total Orders', note: 'All statuses', filter: {}, tone: 'kpi-green' },
-  { key: 'draft', title: 'Drafts', note: 'Saved, not yet submitted', filter: { status: 'draft' } },
+  { key: 'total', title: 'Total Orders', note: 'All statuses', filter: {}, tone: 'info' },
+  { key: 'draft', title: 'Draft', note: 'Saved, not yet submitted', filter: { status: 'draft' } },
+  { key: 'submitted', title: 'Submitted', note: 'Awaiting review', filter: { status: 'submitted' }, tone: 'info' },
   { key: 'pending_approval', title: 'Pending Approval', note: 'Submitted / under review', filter: { status: 'submitted,under_review' }, tone: 'warn' },
-  { key: 'rejected', title: 'Rejected', note: 'Returned drafts to correct', filter: { rejected: '1' }, tone: 'bad' },
-  { key: 'approved', title: 'Approved', note: 'Ready to send to supplier', filter: { status: 'approved' } },
-  { key: 'issued', title: 'Sent to Supplier', note: 'Issued, awaiting goods', filter: { status: 'issued' } },
-  { key: 'partially_received', title: 'Partially Received', note: 'Some goods received', filter: { status: 'partially_received' } },
+  { key: 'approved', title: 'Approved', note: 'Ready to send', filter: { status: 'approved' }, tone: 'ok' },
+  { key: 'rejected', title: 'Rejected', note: 'Returned to correct', filter: { rejected: '1' }, tone: 'bad' },
+  { key: 'issued', title: 'Sent to Supplier', note: 'Issued, awaiting goods', filter: { status: 'issued' }, tone: 'info' },
+  { key: 'partially_received', title: 'Partially Received', note: 'Some goods received', filter: { status: 'partially_received' }, tone: 'warn' },
   { key: 'received', title: 'Fully Received', note: 'All goods received', filter: { status: 'received' }, tone: 'ok' },
   { key: 'closed', title: 'Closed', note: 'Completed orders', filter: { status: 'closed' } },
-  { key: 'cancelled', title: 'Cancelled', note: 'Cancelled orders', filter: { status: 'cancelled' } },
+  { key: 'cancelled', title: 'Cancelled', note: 'Cancelled orders', filter: { status: 'cancelled' }, tone: 'bad' },
   { key: 'overdue', title: 'Overdue', note: 'Past expected delivery', filter: { overdue: '1' }, tone: 'bad' },
 ];
 
@@ -57,19 +58,16 @@ export default function POStatusSummary({ params = {}, title = 'Purchase Order S
       {failed && !data && <div className="muted">Purchase-order summary is unavailable right now.</div>}
       {!data && !failed && <CardSkeleton count={6} height={70} />}
       {data && (
-        <div className="po-summary-grid">
+        <div className="po-status-strip">
           {PO_SUMMARY_CARDS.map((card) => (
-            <Link key={card.key} to={cardHref(card, JSON.parse(key))} className={`donezo-stat-card polist-card po-sum-card ${card.tone || ''}`}>
-              <div className="st-head"><span>{card.title}</span></div>
-              <div className="st-val">{data[card.key] ?? 0}</div>
-              <div className="st-note">{card.note}</div>
+            <Link key={card.key} to={cardHref(card, JSON.parse(key))} className={`po-status-pill ${card.tone || ''}`} title={card.note}>
+              <div className="po-status-pill-top">
+                <span>{card.title}</span>
+                <span className="po-status-dot" />
+              </div>
+              <div className="po-status-pill-val">{data[card.key] ?? 0}</div>
             </Link>
           ))}
-          <Link to={cardHref({ filter: {} }, JSON.parse(key))} className="donezo-stat-card polist-card po-sum-card value">
-            <div className="st-head"><span>Total PO Value</span></div>
-            <div className="st-val">{inr(data.total_value)}</div>
-            <div className="st-note">Open: {inr(data.open_value)}</div>
-          </Link>
         </div>
       )}
     </section>

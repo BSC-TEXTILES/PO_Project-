@@ -92,14 +92,14 @@ export default function LogisticsLayout() {
           <div className="lg-title">
             <Icon name="truck" size={22} />
             <div>
-              <h1>LR Tracking &amp; Logistics</h1>
-              <span className="muted">BSC Textiles · shipments, transporters and goods receipt</span>
+              <h1>LR Tracking &amp; Logistics Management</h1>
+              <span className="muted">Manage supplier dispatches, shipment tracking, delivery status, and goods receipt across all BSC Textiles locations.</span>
             </div>
           </div>
           <div className="lg-topbar-right">
             <span className={`lg-live ${live}`} title="Live updates">{live === 'live' ? '● Live' : live === 'offline' ? '○ Offline' : '◌ Connecting'}</span>
             {allowed.length > 0 && (
-              <label className="lg-loc-switch" style={{ '--tone': m?.tone || '#334155' }}>
+              <label className="lg-loc-switch" style={{ '--tone': m?.tone || '#193653' }}>
                 <Icon name="location" size={16} />
                 <select aria-label="Location" value={location} disabled={busy} onChange={(e) => e.target.value && setLocation(e.target.value)}>
                   {!location && <option value="">Select location…</option>}
@@ -107,9 +107,13 @@ export default function LogisticsLayout() {
                 </select>
               </label>
             )}
-            {meta.can.manage && location && location !== 'ALL' && (
-              <Link className="btn primary sm" to="/lr-tracking/new"><Icon name="plus" size={14} /> New Tracking</Link>
+            {meta.can.manage && (
+              <Link className="btn sm" to="/lr-tracking/scan"><Icon name="file" size={14} /> Upload LR Document</Link>
             )}
+            {meta.can.manage && location && location !== 'ALL' && (
+              <Link className="btn primary sm" to="/lr-tracking/new"><Icon name="plus" size={14} /> Create Tracking</Link>
+            )}
+            <Link className="btn sm" to="/lr-tracking/all"><Icon name="search" size={14} /> Track Shipment</Link>
           </div>
         </div>
         {error && <div className="lg-error" onClick={() => setError('')}>{error}</div>}

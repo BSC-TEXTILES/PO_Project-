@@ -460,30 +460,42 @@ function MainDashboard() {
         {refreshing && <span className="muted" style={{ fontSize: 12, marginLeft: 'auto' }}>Refreshing…</span>}
       </DateRangeBar>
 
-      {/* Primary KPI Strip */}
+      {/* Primary 6-Card KPI Strip */}
       <div className={`ent-kpi-grid ${refreshing ? 'widget-updating' : ''}`}>
-        <Link to="/purchase-orders" className="ent-kpi-card">
-          <div className="ent-kpi-label"><span>Total Purchase Orders</span><span>↗</span></div>
+        <Link to="/purchase-orders" className="ent-kpi-card info">
+          <div className="ent-kpi-label"><span>Total Purchase Orders</span></div>
           <div className="ent-kpi-val">{Number(kpis.total_pos || 0).toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">Total Value: <strong>{inrCompact(kpis.total_value)}</strong></div>
-        </Link>
-
-        <Link to="/purchase-orders?status=received,closed" className="ent-kpi-card ok">
-          <div className="ent-kpi-label"><span>Received & Closed</span><span>↗</span></div>
-          <div className="ent-kpi-val">{completedOrders.toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">{workPct.toFixed(0)}% of total orders completed</div>
-        </Link>
-
-        <Link to="/purchase-orders?status=issued,partially_received" className="ent-kpi-card info">
-          <div className="ent-kpi-label"><span>Issued / In Transit</span><span>↗</span></div>
-          <div className="ent-kpi-val">{inProgressOrders.toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">Active orders awaiting delivery</div>
+          <div className="ent-kpi-sub">{Number(workProgress.drafts || 0)} drafts · {Number(kpis.issued || 0)} issued</div>
         </Link>
 
         <Link to="/approvals" className="ent-kpi-card warn">
-          <div className="ent-kpi-label"><span>Pending Approval</span><span>↗</span></div>
+          <div className="ent-kpi-label"><span>Pending Approval</span></div>
           <div className="ent-kpi-val">{pendingApprovalCount.toLocaleString('en-IN')}</div>
-          <div className="ent-kpi-sub">{Number(workProgress.drafts || 0)} drafts awaiting submission</div>
+          <div className="ent-kpi-sub">Awaiting review & sign-off</div>
+        </Link>
+
+        <Link to="/lr-tracking/in-transit" className="ent-kpi-card info">
+          <div className="ent-kpi-label"><span>Orders In Transit</span></div>
+          <div className="ent-kpi-val">{Number(lrSummary.in_transit || 0).toLocaleString('en-IN')}</div>
+          <div className="ent-kpi-sub">{Number(lrSummary.pending_receipt || 0)} awaiting store receipt</div>
+        </Link>
+
+        <Link to="/purchase-orders?status=partially_received" className="ent-kpi-card warn">
+          <div className="ent-kpi-label"><span>Partially Received</span></div>
+          <div className="ent-kpi-val">{Number(kpis.partially_received || 0).toLocaleString('en-IN')}</div>
+          <div className="ent-kpi-sub">Balance goods pending</div>
+        </Link>
+
+        <Link to="/purchase-orders?status=received,closed" className="ent-kpi-card ok">
+          <div className="ent-kpi-label"><span>Fully Received</span></div>
+          <div className="ent-kpi-val">{completedOrders.toLocaleString('en-IN')}</div>
+          <div className="ent-kpi-sub">{workPct.toFixed(0)}% completion rate</div>
+        </Link>
+
+        <Link to="/purchase-orders" className="ent-kpi-card">
+          <div className="ent-kpi-label"><span>Total PO Value</span></div>
+          <div className="ent-kpi-val">{inrCompact(kpis.total_value)}</div>
+          <div className="ent-kpi-sub">Active procurement total</div>
         </Link>
       </div>
 
@@ -496,47 +508,50 @@ function MainDashboard() {
         }} />
       )}
 
-      {/* Store Branch Performance (Belagavi, Davanagere, Shivamogga) */}
-      <div className="card" style={{ marginBottom: 20, padding: '18px 20px', borderRadius: 12 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+      {/* Location-wise Performance Comparison Table (BEL, DAV, SHI) */}
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Store Branch Performance</h3>
-            <span style={{ fontSize: 12, color: 'var(--muted)' }}>Purchase order distribution across Belagavi, Davanagere, and Shivamogga</span>
+            <span>Location-wise Performance</span>
+            <div className="muted" style={{ fontSize: 12, fontWeight: 400, marginTop: 2 }}>Purchase order distribution across Belagavi, Davanagere, and Shivamogga</div>
           </div>
-          <Link to="/lr-tracking" className="btn sm" style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+          <Link to="/lr-tracking" className="btn sm">
             <Icon name="truck" size={14} /> LR Tracking Hub →
           </Link>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
-          {(byDivision.length ? byDivision : [
-            { code: 'BLG', name: 'Belagavi', pos: 0, value: 0 },
-            { code: 'DVG', name: 'Davanagere', pos: 0, value: 0 },
-            { code: 'SMG', name: 'Shivamogga', pos: 0, value: 0 },
-          ]).map((div) => (
-            <div
-              key={div.code || div.name}
-              className="card clickable"
-              onClick={() => navigate(`/purchase-orders?search=${encodeURIComponent(div.code || div.name)}`)}
-              style={{
-                padding: '14px 16px',
-                borderRadius: 10,
-                border: '1px solid var(--line)',
-                background: 'var(--bg)',
-                cursor: 'pointer',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
-              title={`Click to filter purchase orders for ${div.name}`}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 700, fontSize: 13.5, color: '#1e40af' }}>{div.name}</span>
-                <span className="chip" style={{ fontSize: 11, fontWeight: 700, background: '#dbeafe', color: '#1d4ed8' }}>{div.code || 'STORE'}</span>
-              </div>
-              <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--ink)' }}>{div.pos} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted)' }}>orders</span></div>
-              <div style={{ fontSize: 12, color: '#15803d', fontWeight: 600 }}>Value: {inrCompact(div.value)}</div>
-            </div>
-          ))}
+        <div className="table-responsive">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Location</th>
+                <th className="num">Total Orders</th>
+                <th className="num">Total PO Value</th>
+                <th className="num">Share</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(byDivision.length ? byDivision : [
+                { code: 'BLG', name: 'Belagavi', pos: 0, value: 0 },
+                { code: 'DVG', name: 'Davanagere', pos: 0, value: 0 },
+                { code: 'SMG', name: 'Shivamogga', pos: 0, value: 0 },
+              ]).map((div) => {
+                const totalVal = Number(kpis.total_value || 0);
+                const share = totalVal > 0 ? ((Number(div.value || 0) / totalVal) * 100).toFixed(1) : '0.0';
+                return (
+                  <tr key={div.code || div.name} style={{ cursor: 'pointer' }} onClick={() => navigate(`/purchase-orders?search=${encodeURIComponent(div.code || div.name)}`)}>
+                    <td><span className="chip" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>{div.code || 'STORE'}</span></td>
+                    <td><strong>{div.name}</strong></td>
+                    <td className="num">{Number(div.pos || 0).toLocaleString('en-IN')}</td>
+                    <td className="num"><strong>{inrCompact(div.value)}</strong></td>
+                    <td className="num muted">{share}%</td>
+                    <td><Link to={`/purchase-orders?search=${encodeURIComponent(div.code || div.name)}`} className="btn sm ghost" onClick={(e) => e.stopPropagation()}>View Orders →</Link></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -606,21 +621,22 @@ function MainDashboard() {
         </div>
         <div className="table-responsive">
           <table className="grid">
-            <thead><tr><th>PO Number</th><th>Date</th><th>Store</th><th>Collection</th><th>Supplier</th><th className="num">Qty</th><th className="num">Grand Total</th><th>Status</th></tr></thead>
+            <thead><tr><th>PO Number</th><th>Date</th><th>Supplier</th><th>Location</th><th>Department</th><th className="num">Qty</th><th className="num">Total Amount</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               {recentPOs.map((p) => (
                 <tr key={p.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/purchase-orders/${p.id}`)}>
-                  <td className="mono" style={{ fontWeight: 600, color: '#1d4ed8' }}>{p.po_number}</td>
+                  <td className="mono" style={{ fontWeight: 600, color: 'var(--accent)' }}>{p.po_number}</td>
                   <td>{p.po_date ? new Date(p.po_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
+                  <td>{p.supplier_name}</td>
                   <td>{p.division_name}</td>
                   <td>{p.section_name}</td>
-                  <td>{p.supplier_name}</td>
                   <td className="num">{Number(p.total_quantity || 0).toLocaleString('en-IN')}</td>
                   <td className="num"><strong><Money value={p.grand_total} /></strong></td>
                   <td><StatusChip status={p.status} /></td>
+                  <td><Link to={`/purchase-orders/${p.id}`} className="btn sm ghost" onClick={(e) => e.stopPropagation()}>View →</Link></td>
                 </tr>
               ))}
-              {!recentPOs.length && <tr><td colSpan={8} className="muted" style={{ textAlign: 'center', padding: 20 }}>No purchase orders found for the selected filters.</td></tr>}
+              {!recentPOs.length && <tr><td colSpan={9} className="muted" style={{ textAlign: 'center', padding: 20 }}>No purchase orders found for the selected filters.</td></tr>}
             </tbody>
           </table>
         </div>

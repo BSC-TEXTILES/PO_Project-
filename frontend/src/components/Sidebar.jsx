@@ -7,96 +7,78 @@ import api from '../api.js';
 
 const SECTIONS = [
   {
-    label: null,
+    label: 'Overview',
     items: [
-      { to: '/dashboard', label: 'Dashboard', icon: 'dashboard', end: true, permission: 'dashboard.view' },
+      { to: '/dashboard', label: 'Operations Dashboard', icon: 'dashboard', end: true, permission: 'dashboard.view' },
     ],
   },
   {
-    label: 'Collections',
+    label: 'Procurement',
+    items: [
+      { to: '/purchase-orders', label: 'Purchase Orders', icon: 'po', permission: 'po.view' },
+      { to: '/purchase-orders/new', label: 'Create Purchase Order', icon: 'plus', permission: 'po.create' },
+      { to: '/calendar', label: 'PO Calendar', icon: 'calendar', permission: 'calendar.view' },
+      { to: '/approvals', label: 'Approvals', icon: 'approvals', permission: 'approvals.view' },
+      { to: '/receipts', label: 'GRN Receiving', icon: 'receipts', permission: 'receipt.view' },
+      { to: '/suppliers', label: 'Suppliers', icon: 'building', permission: 'masters.view' },
+    ],
+  },
+  {
+    label: 'Logistics',
+    items: [
+      { to: '/lr-tracking', label: 'Logistics Dashboard', icon: 'dashboard', permission: 'lr.view', end: true },
+      { to: '/lr-tracking/all', label: 'LR Tracking', icon: 'truck', permission: 'lr.view' },
+      { to: '/lr-tracking/scan', label: 'Upload LR Document', icon: 'plus', permission: 'lr.manage' },
+      { to: '/lr-tracking/in-transit', label: 'Track Shipments', icon: 'location', permission: 'lr.view' },
+      { to: '/lr-tracking/goods-received', label: 'Goods Received', icon: 'receipts', permission: 'lr.view' },
+      { to: '/lr-tracking/transporters', label: 'Transporters', icon: 'building', permission: 'lr.view' },
+      { to: '/lr-tracking/reports', label: 'Logistics Reports', icon: 'reports', permission: 'lr.view' },
+    ],
+  },
+  {
+    label: 'Product Management',
     items: [
       { to: '/catalogue', label: 'Product Catalogue', icon: 'catalogue', permission: 'catalogue.view' },
-    ],
-  },
-  {
-    label: 'Master Data',
-    items: [
       { to: '/products', label: 'Products', icon: 'catalogue', permission: 'products.view' },
       { to: '/brands', label: 'Brands', icon: 'masters', permission: 'brands.view' },
       { to: '/categories', label: 'Categories', icon: 'masters', permission: 'categories.view' },
       { to: '/product-types', label: 'Product Types', icon: 'masters', permission: 'product_types.view' },
-      { to: '/colors', label: 'Colors', icon: 'masters', permission: 'colors.view' },
+      { to: '/colors', label: 'Colours', icon: 'masters', permission: 'colors.view' },
       { to: '/sizes', label: 'Sizes', icon: 'masters', permission: 'sizes.view' },
       { to: '/manufacturers', label: 'Manufacturers', icon: 'building', permission: 'manufacturers.view' },
       { to: '/locations', label: 'Locations', icon: 'building', permission: 'locations.view' },
     ],
   },
   {
-    label: 'Orders',
-    items: [
-      { to: '/purchase-orders', label: 'Purchase Orders', icon: 'po', permission: 'po.view' },
-      { to: '/purchase-orders/new', label: 'Create Purchase Order', icon: 'plus', permission: 'po.create' },
-      { to: '/approvals', label: 'Pending Approvals', icon: 'approvals', permission: 'approvals.view' },
-      { to: '/receipts', label: 'Goods Receiving', icon: 'receipts', permission: 'receipt.view' },
-      { to: '/suppliers', label: 'Suppliers', icon: 'building', permission: 'masters.view' },
-      { to: '/calendar', label: 'PO Calendar', icon: 'calendar', permission: 'calendar.view' },
-    ],
-  },
-  {
-    label: 'LR Tracking',
-    items: [
-      { to: '/lr-tracking', label: 'Logistics Dashboard', icon: 'dashboard', permission: 'lr.view', end: true },
-      { to: '/lr-tracking/all', label: 'All LR Tracking', icon: 'truck', permission: 'lr.view' },
-      { to: '/lr-tracking/new', label: 'Create New Tracking', icon: 'plus', permission: 'lr.manage' },
-      { to: '/lr-tracking/locations', label: 'Location-wise Tracking', icon: 'location', permission: 'lr.view' },
-      { to: '/lr-tracking/in-transit', label: 'In Transit', icon: 'truck', permission: 'lr.view' },
-      { to: '/lr-tracking/pending-dispatch', label: 'Pending Dispatch', icon: 'clock', permission: 'lr.view' },
-      { to: '/lr-tracking/out-for-delivery', label: 'Out for Delivery', icon: 'package', permission: 'lr.view' },
-      { to: '/lr-tracking/delivered', label: 'Delivered', icon: 'check', permission: 'lr.view' },
-      { to: '/lr-tracking/delayed', label: 'Delayed Shipments', icon: 'bell', permission: 'lr.view' },
-      { to: '/lr-tracking/goods-received', label: 'Goods Received', icon: 'receipts', permission: 'lr.view' },
-      { to: '/lr-tracking/transporters', label: 'Transporters', icon: 'building', permission: 'lr.view' },
-      { to: '/lr-tracking/history', label: 'Tracking History', icon: 'audit', permission: 'lr.view' },
-      { to: '/lr-tracking/reports', label: 'Logistics Reports', icon: 'reports', permission: 'lr.view' },
-      { to: '/lr-tracking/settings', label: 'Logistics Settings', icon: 'settings', permission: 'lr.view' },
-    ],
-  },
-  {
     label: 'Operations',
     items: [
-      { to: '/chat', label: 'Team Chat', icon: 'chat', permission: 'chat.view' },
-      { to: '/approvals', label: 'Approval Queue', icon: 'approvals', permission: 'approvals.view' },
-      { to: '/receipts', label: 'Receiving', icon: 'receipts', permission: 'receipt.view' },
-      { to: '/masters', label: 'Masters', icon: 'masters', permission: 'masters.view', hiddenRoles: ['purchase_executive'] },
       { to: '/pricing', label: 'Pricing', icon: 'reports', permission: 'pricing.view', hiddenRoles: ['purchase_executive'] },
+      { to: '/videos', label: 'Media', icon: 'video', permission: 'videos.view' },
+      { to: '/import-data', label: 'Import Data', icon: 'reports', permission: 'import.manage' },
       { to: '/export-data', label: 'Export Data', icon: 'reports', permission: 'reports.export', hiddenRoles: ['purchase_executive'] },
+      { to: '/chat', label: 'Team Chat', icon: 'chat', permission: 'chat.view' },
+      { to: '/masters', label: 'Masters', icon: 'masters', permission: 'masters.view', hiddenRoles: ['purchase_executive'] },
+      { to: '/attachments', label: 'Attachments', icon: 'catalogue', permission: 'attachments.view', hiddenRoles: ['purchase_executive'] },
     ],
   },
   {
-    label: 'Media',
+    label: 'Reports',
     items: [
-      { to: '/videos', label: 'Videos', icon: 'video', permission: 'videos.view' },
-    ],
-  },
-  {
-    label: 'Analytics',
-    items: [
-      { to: '/reports', label: 'Reports', icon: 'reports', permission: 'reports.view', hiddenRoles: ['purchase_executive'] },
-      { to: '/brand-wise', label: 'Brand-wise Dashboard', icon: 'reports', permission: 'reports.view', hiddenRoles: ['purchase_executive'] },
+      { to: '/reports', label: 'Purchase Reports', icon: 'reports', permission: 'reports.view', hiddenRoles: ['purchase_executive'] },
+      { to: '/dealers', label: 'Supplier Reports', icon: 'building', permission: 'dealers.view' },
+      { to: '/lr-tracking/locations', label: 'Location Reports', icon: 'location', permission: 'lr.view' },
+      { to: '/brand-wise', label: 'Product Reports', icon: 'reports', permission: 'reports.view', hiddenRoles: ['purchase_executive'] },
     ],
   },
   {
     label: 'Administration',
     items: [
-      { to: '/users', label: 'Users & Roles', icon: 'users', permission: 'users.manage' },
-      { to: '/roles', label: 'Roles', icon: 'shield', permission: 'users.manage', superAdminOnly: true },
+      { to: '/users', label: 'Users', icon: 'users', permission: 'users.manage' },
+      { to: '/roles', label: 'Roles and Permissions', icon: 'shield', permission: 'users.manage', superAdminOnly: true },
       { to: '/settings', label: 'Settings', icon: 'settings', permission: 'settings.manage' },
-      { to: '/audit-logs', label: 'Audit Trail', icon: 'audit', permission: 'audit.view' },
-      { to: '/import-data', label: 'Import Data', icon: 'reports', permission: 'import.manage' },
-      { to: '/collections', label: 'Collections', icon: 'masters', permission: 'collections.view' },
-      { to: '/dealers', label: 'Dealers', icon: 'building', permission: 'dealers.view' },
       { to: '/company', label: 'Company Settings', icon: 'settings', permission: 'company.view' },
-      { to: '/attachments', label: 'Attachments', icon: 'catalogue', permission: 'attachments.view', hiddenRoles: ['purchase_executive'] },
+      { to: '/collections', label: 'Collections', icon: 'masters', permission: 'collections.view' },
+      { to: '/audit-logs', label: 'Audit Trail', icon: 'audit', permission: 'audit.view' },
     ],
   },
 ];
@@ -184,10 +166,10 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
   const departmentGroups = isSupervisor
     ? dynamicGroups.filter((g) => g.key === 'men')
     : dynamicGroups;
-  const sectionOrder = [null, 'Orders', 'Operations', 'LR Tracking', 'Collections', 'Master Data', 'Analytics', 'Media', 'Administration'];
+  const sectionOrder = ['Overview', 'Procurement', 'Logistics', 'Product Management', 'Operations', 'Reports', 'Administration'];
   const orderedSections = [...SECTIONS].sort((a, b) => sectionOrder.indexOf(a.label) - sectionOrder.indexOf(b.label));
   const navSections = isSupervisor
-    ? orderedSections.filter((s) => !s.label || ['Collections', 'Orders'].includes(s.label))
+    ? orderedSections.filter((s) => ['Overview', 'Procurement', 'Product Management'].includes(s.label))
     : orderedSections;
   return (
     <>
@@ -220,7 +202,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
               const visible = section.items.filter((n) => canSee(n, user) && (!navQuery || collapsed || n.label.toLowerCase().includes(navQuery.toLowerCase()) || section.label?.toLowerCase().includes(navQuery.toLowerCase())));
               if (!visible.length) return null;
               return (
-                <details key={`${si}-${navQuery}-${collapsed}-${location.pathname.split('/')[1]}`} className="nav-section" open={!!navQuery || collapsed || !section.label || ['Orders', 'Operations', 'Collections'].includes(section.label) || visible.some(n => location.pathname.startsWith(n.to))}>
+                <details key={`${si}-${navQuery}-${collapsed}-${location.pathname.split('/')[1]}`} className="nav-section" open={!!navQuery || collapsed || ['Overview', 'Procurement', 'Logistics'].includes(section.label) || visible.some(n => location.pathname.startsWith(n.to))}>
                   <summary hidden={!section.label || (collapsed && !mobileOpen)} className="nav-section-label">{section.label}<Icon name="chevronDown" size={14} /></summary>
                   {visible.map((n) => (
                     <NavLink key={n.to} to={n.to} end={n.end} title={n.label} onClick={onCloseMobile}
@@ -231,7 +213,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                   ))}
 
                   {/* Flat Collection Links */}
-                  {section.label === 'Collections' && canBrowse && (
+                  {section.label === 'Product Management' && canBrowse && (
                     departmentGroups.map((g) => (
                       <NavLink
                         key={g.key}
