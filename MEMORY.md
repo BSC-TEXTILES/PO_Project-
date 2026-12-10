@@ -165,3 +165,16 @@
   - Legacy receive overwrote the PO status.
 - The old pages in `frontend/src/pages/LRTracking/*` are no longer routed, except `LRUpload` (`/lr-tracking/scan`). Old URLs (`/upload`, `/track`, `/receiving`) redirect.
 - Tests: with the throwaway-DB env vars, `node tests/logistics.e2e.mjs` gives 86/86 passing.
+
+## Final verification pass (10 December 2026)
+
+- Removed the leftover diagnostic scripts `backend/tmp-api-verify.mjs`, `backend/tmp-check-users.mjs`, `backend/tmp-perms.mjs`. No code imports them.
+- Rebuilt the client and re-synced `frontend/dist` → `backend/dist`, `backend/public`, `dist`. All four folders hold the same 68 assets and one identical `index.html` (`index-BbYKzpYS.js`).
+- Checks on the throwaway `poms_verify` database (MySQL 8.0.46, 76 tables, 11 migrations, nothing pending):
+  - backend unit 24/24, frontend vitest 33/33 (7 files)
+  - `scripts/e2e.mjs` 54/54
+  - `scripts/db-integrity.mjs` all checks OK (104 foreign keys, CHECK TABLE 76 OK)
+  - live API on port 5055: 30 read routes answered 200, no 5xx; `/` served the new bundle and the asset answered 200
+- Still open, needs the user:
+  - Production MariaDB rejects the configured account (`ER_ACCESS_DENIED_ERROR`). Reset the password in Hostinger hPanel, update `DB_PASSWORD` in `backend/.env` and `.env.production`, add the IP in Remote MySQL, then run `npm run db:migrate --prefix backend` and `npm run db:check --prefix backend`.
+  - Uploads still use the disk driver (`backend/uploads`, served at `/uploads/...`). Moving them to MySQL LONGBLOB needs a change in `utils/storage.js`, `app.js`, `import.js`, `poExport.js`, `videos.js`, `lrTracking.js` and `logistics.js`, so it needs your approval first.

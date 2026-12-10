@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
-import api, { errMessage } from '../api.js';
+import api, { errMessage, assetUrl } from '../api.js';
 import { useAuth, useCart } from '../auth.jsx';
 import PhoneInput from '../components/PhoneInput.jsx';
 import { Field, Money } from '../components/DataTable.jsx';
@@ -1099,6 +1099,7 @@ export default function POCreate() {
                   .map((b) => {
                     const isSelected = selectedBrand?.id === b.id;
                     const initials = (b.brand_name || '?').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+                    const brandLogo = b.logo_url ? assetUrl(b.logo_url) : b.image_url ? assetUrl(b.image_url) : null;
                     return (
                       <div
                         key={b.id}
@@ -1110,17 +1111,20 @@ export default function POCreate() {
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          {b.image_url ? (
+                          {brandLogo && (
                             <img
-                              src={b.image_url}
+                              src={brandLogo}
                               alt={b.brand_name}
-                              style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'contain', background: '#f8fafc', border: '1px solid #e2e8f0', flexShrink: 0 }}
+                              style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'contain', background: '#fff', border: '1px solid #e2e8f0', flexShrink: 0, padding: 2 }}
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                                if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'flex';
+                              }}
                             />
-                          ) : (
-                            <div style={{ width: 40, height: 40, borderRadius: 8, background: 'linear-gradient(135deg, #b98a2f, #d4a84b)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, fontSize: 14, flexShrink: 0 }}>
-                              {initials}
-                            </div>
                           )}
+                          <div style={{ width: 40, height: 40, borderRadius: 8, background: '#193653', display: brandLogo ? 'none' : 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
+                            {initials}
+                          </div>
                           <div>
                             <div style={{ fontWeight: 700, fontSize: 14 }}>{b.brand_name}</div>
                             {b.manufacturer && (
