@@ -409,6 +409,20 @@ a.po-sum-card.value { cursor: pointer; }
   .po-sum-card .st-val { font-size: 20px; }
   .po-actions .btn { flex: 1 1 calc(50% - 8px); justify-content: center; }
 }
+/* ── Consistent Date Bar, Quick Actions & Status Pills across all modules ──── */
+.ent-date-bar { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 18px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; box-shadow: var(--shadow-sm); }
+.ent-preset-btn { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 7px; padding: 5px 12px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.ent-preset-btn:hover { border-color: var(--accent); background: var(--panel); }
+.ent-preset-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.quick-actions-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; box-shadow: var(--shadow-sm); }
+.qa-tile { border: 1px solid var(--line); border-radius: 9px; background: var(--bg); padding: 12px 14px; transition: border-color .15s, background .15s, box-shadow .15s; }
+.qa-tile:hover { transform: none; border-color: var(--accent); background: var(--panel); box-shadow: var(--shadow-sm); }
+.chip.st-draft { background: #f1f5f9; color: #475569; }
+.chip.st-submitted, .chip.st-under_review { background: #eff6ff; color: #1d4ed8; }
+.chip.st-approved, .chip.st-received, .chip.st-active, .chip.st-posted { background: #ecfdf5; color: #16845b; }
+.chip.st-issued, .chip.st-partially_received { background: #fffbeb; color: #b45309; }
+.chip.st-closed, .chip.st-inactive, .chip.st-archived { background: #f3f4f6; color: #4b5563; }
+.chip.st-cancelled { background: #fef2f2; color: #d64545; }
 @media print {
   .sidebar, .topbar, .po-actions, .breadcrumbs, .po-status-panel { display: none !important; }
 }
