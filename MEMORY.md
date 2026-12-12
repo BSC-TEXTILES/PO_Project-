@@ -178,3 +178,36 @@
 - Still open, needs the user:
   - Production MariaDB rejects the configured account (`ER_ACCESS_DENIED_ERROR`). Reset the password in Hostinger hPanel, update `DB_PASSWORD` in `backend/.env` and `.env.production`, add the IP in Remote MySQL, then run `npm run db:migrate --prefix backend` and `npm run db:check --prefix backend`.
   - Uploads still use the disk driver (`backend/uploads`, served at `/uploads/...`). Moving them to MySQL LONGBLOB needs a change in `utils/storage.js`, `app.js`, `import.js`, `poExport.js`, `videos.js`, `lrTracking.js` and `logistics.js`, so it needs your approval first.
+
+## Sourcing workflow, vendor portal and finance (11 December 2026)
+
+- **New backend routers:**
+  - `requisitions.js`, `vendorPortal.js`, `invoices.js`, `workflow.js` and `vendorAccounts.js`, with helpers in `utils/sourcing.js`.
+  - `/api/vendor-portal` is mounted before the blanket-authenticated `/api` routers. It has its own `authenticateVendor` over `vendor_sessions`.
+  - The router ends with a 403 guard, so nothing else is reachable with a vendor token.
+- **Migration:** `012_sourcing_workflow.sql` (identical in `database/mysql` and `backend/database/mysql`). It was applied twice on a fresh MySQL 8.0.46; the second run reported "Database schema is up to date".
+- **Invariants:**
+  - The server recalculates every quotation, award, PO and invoice total. Client totals are previews only.
+  - `generate-po` uses only the approved award (`quotation_awards.status = 'approved'`) and is idempotent. Generated POs start as `approved` because the recommendation already went through the hierarchy. PO line value is purchase price + margin − discount: margin 0, vendor discount as a percent, GST from the quote.
+  - Vendors can never use `attachments` (`uploaded_by` references `users`). Use `vendor_documents`. Likewise, vendor dispatches are notices in `vendor_dispatches`, never `lr_tracking` rows.
+  - Vendor actions on POs are written to `audit_logs` with `user_id NULL` and `user_role = 'vendor'`, and also to `vendor_audit_logs`.
+  - Self-approval guard: it applies to sourcing recommendations only (`sourcing_allow_self_approval`, default `false`). The existing PO approval engine is unchanged; whether it should get the same guard is the owner's decision.
+  - `BRAND_IMAGE_AUTOFETCH` is off by default. The Wikipedia lookup used to attach brand images automatically; their licence cannot be verified, so it is opt-in. Fetched images are marked `unverified (automatic lookup)` and the brand card says so.
+  - The vendor SPA lives under `/vendor/*` and is rendered by `App.jsx` before the staff `isSignedIn` check. It uses its own axios instance (`vendor/vendorApi.js`) and the `poms_vendor_token` storage key. `api.js` treats `/vendor` and `/vendor/…` as public paths, so a staff-token refresh failure never redirects a vendor. Note: `/vendor-accounts` is a staff page and is not public.
+- **Frontend:**
+  - Sidebar regrouped into 9 modules, plus `components/WorkflowNav.jsx`.
+  - New pages: `Requisitions`, `RequisitionForm`, `RequisitionDetail`, `Invoices`, `WorkflowStage`, `Inventory` and `VendorAccounts`.
+  - The Approvals page shows vendor recommendations. The PO details page shows the sourcing, dispatch and invoice panel and a rejected-quantity column.
+  - Brand logo and product image uploads go through `ImageRightsDialog` (licence, source and confirmation).
+- **Verification (throwaway MySQL 8.0.46 on :3307, fresh DB):**
+  - Backend: unit 24/24, `test:po` 62/0, `test:rbac` 71/0, `test:crud` 70/0, `test:roles` 72/0, `test:logistics` 86/0.
+  - `tests/sourcing.e2e.mjs` 89/0, re-runnable on the same DB (invoice numbers are unique per run).
+  - `test:zero-access`: 122 GET routes, 113 × 4xx, and the 9 × 2xx return no protected data. `test:sweep`: no 5xx.
+  - Frontend: vitest 38/38 (8 files, including the new `tests/sourcing.test.jsx`). Build OK.
+  - Headless Edge smoke test: 24 staff and vendor screens rendered with no console errors.
+  - `frontend/dist` replaced into `backend/dist`, `backend/public`, `public` and `dist`: 82 files each, `index-C5WncmQT.js`.
+- **Not done or still open:**
+  - Migration 012 has not been applied to production (the production DB is unreachable from this PC). Run `npm run db:backup` first.
+  - No real brand logos were downloaded, because their licences cannot be verified. Upload them manually with licence details.
+  - No email or WhatsApp delivery for vendor notifications (in-portal only).
+  - No mobile-viewport visual test.

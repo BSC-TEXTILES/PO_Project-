@@ -5,6 +5,7 @@ import { authenticate, requirePermission, requireAnyPermission, scopeDivision } 
 import { badRequest, forbidden, notFoundError, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
 import { upload, publicUrl, removeStored, uploadsDir, fileStorageKey } from '../utils/storage.js';
+import { validateUploadedFiles } from '../middleware/fileSecurity.js';
 
 // Uploads + attachment drawers — accepts EVERY file type (images, PDF, Excel,
 // Word, video, audio, archives, anything else) up to uploads.policy maxSizeMb.
@@ -42,14 +43,19 @@ r.post('/uploads/bulk', upload.array('files', 20), ah(async (req, res) => {
 // ---------- PRODUCT IMAGE GALLERY ----------
 r.get('/products/:id/images', ah(async (req, res) => {
   const { rows } = await query(
-    `SELECT id, file_name, mime_type, size_bytes, storage_key, is_primary, sort_order, uploaded_at
-       FROM product_images WHERE product_id = $1 ORDER BY is_primary DESC, sort_order, uploaded_at`,
+    `SELECT * FROM product_images WHERE product_id = $1 ORDER BY is_primary DESC, sort_order, uploaded_at`,
     [req.params.id]);
   res.json({ data: rows.map((x) => ({ ...x, url: publicUrl(x.storage_key) })) });
 }));
 
-r.post('/products/:id/images', PRODUCT_IMAGES, upload.array('files', 20), ah(async (req, res) => {
+r.post('/products/:id/images', PRODUCT_IMAGES, upload.array('files', 20), validateUploadedFiles({ allowedTypes: 'image' }), ah(async (req, res) => {
   if (!req.files?.length) throw badRequest('files are required (multipart field "files")');
+  // Where the photograph comes from and under which licence (kept with the image).
+  const meta = {
+    sourceUrl: typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.trim().slice(0, 500) || null : null,
+    license: typeof req.body?.license === 'string' ? req.body.license.trim().slice(0, 120) || null : null,
+    attribution: typeof req.body?.attribution === 'string' ? req.body.attribution.trim().slice(0, 255) || null : null,
+  };
   const product = (await query(`SELECT id FROM products WHERE id=$1`, [req.params.id])).rows[0];
   if (!product) throw badRequest('Product not found');
   const saved = await withTransaction(async (client) => {
@@ -64,12 +70,16 @@ r.post('/products/:id/images', PRODUCT_IMAGES, upload.array('files', 20), ah(asy
         `INSERT INTO product_images (id, product_id, file_name, mime_type, size_bytes, storage_key, is_primary, sort_order, uploaded_by)
          VALUES ($9, $1,$2,$3,$4,$5,$6,$7,$8)`,
         [req.params.id, p.fileName, p.mimeType, p.sizeBytes, p.storageKey, count === 0 && order === 0, order++, req.user.id, newProductImageId]);
+      if (meta.sourceUrl || meta.license || meta.attribution) {
+        await client.query(`UPDATE product_images SET source_url=$2, license=$3, attribution=$4 WHERE id=$1`,
+          [newProductImageId, meta.sourceUrl, meta.license, meta.attribution]);
+      }
       const { rows } = await client.query(`SELECT id, file_name, is_primary FROM product_images WHERE id = $1`, [newProductImageId]);
       out.push({ ...rows[0], ...p });
     }
     await logAudit(client, {
       userId: req.user.id, role: req.user.roles.join(','), actionType: 'upload', entityType: 'product_image',
-      entityId: req.params.id, afterValue: { files: out.map((o) => o.fileName) },
+      entityId: req.params.id, afterValue: { files: out.map((o) => o.fileName), ...meta },
     });
     return out;
   });

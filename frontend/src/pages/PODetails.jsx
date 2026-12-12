@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
-import api, { API_BASE, errMessage, uploadFile, formatBytes, fileKind } from '../api.js';
+import api, { API_BASE, assetUrl, errMessage, uploadFile, formatBytes, fileKind } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import StatusChip from '../components/StatusChip.jsx';
 import Modal from '../components/Modal.jsx';
@@ -147,6 +147,70 @@ function RemarksPanel({ poId, initial }) {
         ))}
         {!list.length && <li className="muted">No remarks yet.</li>}
       </ul>
+    </div>
+  );
+}
+
+// Where this PO came from (requisition → quotation → approved award) and what
+// happened after it was issued (vendor dispatches, supplier invoices, payments).
+function SourcingPanel({ po }) {
+  const sourcing = po.sourcing;
+  const dispatches = po.vendorDispatches || [];
+  const invoices = po.invoices;
+  if (!sourcing && !dispatches.length && !(invoices && invoices.length)) return null;
+  const payments = (v) => { if (!v) return []; if (Array.isArray(v)) return v; try { return JSON.parse(v) || []; } catch { return []; } };
+  return (
+    <div className="panel">
+      <h3>Sourcing, dispatch &amp; invoices</h3>
+      {sourcing && (
+        <div style={{ marginBottom: 14 }}>
+          <div>
+            {sourcing.requisition && <>Purchase request <Link className="mono" to={`/requisitions/${sourcing.requisition.id}`}>{sourcing.requisition.pr_number}</Link> — {sourcing.requisition.title}{sourcing.requisition.requested_by ? ` (raised by ${sourcing.requisition.requested_by})` : ''}</>}
+            {sourcing.quotation && <> · vendor quotation <span className="mono">{sourcing.quotation.quotation_number}</span> v{sourcing.quotation.version}, valid until {fmtDate(sourcing.quotation.valid_until)}</>}
+          </div>
+          {(sourcing.awards || []).map((a, i) => (
+            <div key={i} className="muted" style={{ fontSize: 13 }}>
+              Awarded {Number(a.allocated_quantity)} units at <Money value={a.unit_price} />{Number(a.discount_percent) ? ` less ${Number(a.discount_percent)}%` : ''} — {Number(a.is_lowest) ? 'lowest eligible price' : `not the lowest: ${a.reason || '—'}`}
+            </div>
+          ))}
+          {(sourcing.approvalDecisions || []).length > 0 && (
+            <ul className="timeline" style={{ marginTop: 8 }}>
+              {sourcing.approvalDecisions.map((d, i) => (
+                <li key={i}><b>{String(d.action).replace(/_/g, ' ')}</b> · level {d.level_no} · {d.approver_name}{d.comments ? ` — ${d.comments}` : ''}<div className="t-time">{new Date(d.created_at).toLocaleString('en-IN')}</div></li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {dispatches.length > 0 && (
+        <>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600, margin: '8px 0 4px' }}>Dispatches reported by the vendor</div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="grid">
+              <thead><tr><th>Dispatched</th><th>LR</th><th>Transporter</th><th>Vendor invoice</th><th className="num">Packages</th><th className="num">Quantity</th><th>Expected</th></tr></thead>
+              <tbody>{dispatches.map((d, i) => <tr key={i}><td>{fmtDate(d.dispatch_date)}</td><td className="mono">{d.lr_number || '—'}</td><td>{d.transporter_name || '—'}{d.vehicle_number ? ` · ${d.vehicle_number}` : ''}</td><td>{d.invoice_number || '—'}</td><td className="num">{d.package_count ?? '—'}</td><td className="num">{d.dispatched_quantity ?? '—'}</td><td>{fmtDate(d.expected_delivery_date)}</td></tr>)}</tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {invoices && invoices.length > 0 && (
+        <>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600, margin: '12px 0 4px' }}>Supplier invoices &amp; payments</div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="grid">
+              <thead><tr><th>Invoice</th><th>Date</th><th>Status</th><th className="num">Total</th><th className="num">Paid</th><th>Payments</th></tr></thead>
+              <tbody>{invoices.map((inv) => (
+                <tr key={inv.id}>
+                  <td><Link className="mono" to={`/invoices?poId=${po.id}`}>{inv.invoice_ref}</Link> · {inv.invoice_number}</td><td>{fmtDate(inv.invoice_date)}</td>
+                  <td><span className={`chip st-${inv.status}`}>{String(inv.status).replace(/_/g, ' ')}</span></td>
+                  <td className="num"><Money value={inv.grand_total} /></td><td className="num"><Money value={inv.paid_amount} /></td>
+                  <td style={{ fontSize: 12 }}>{payments(inv.payments).map((p) => `${p.ref} · ₹${Number(p.amount).toLocaleString('en-IN')} (${String(p.mode).toUpperCase()})`).join(', ') || '—'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -338,6 +402,7 @@ export default function PODetails() {
       <div className="row" style={{ alignItems: 'stretch' }}>
         <div className="panel grow" style={{ minWidth: 320 }}>
           <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+            {po.supplier_logo_url && <img src={assetUrl(po.supplier_logo_url)} alt="" style={{ width: 32, height: 32, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--line)' }} />}
             <h3 style={{ margin: 0 }}>Supplier Details</h3>
             <div className="right row" style={{ gap: 6 }}>
               {po.supplier_status && <StatusChip status={po.supplier_status} />}
@@ -477,6 +542,7 @@ export default function PODetails() {
                 <th>Sizes</th>
                 <th className="num">Ordered</th>
                 <th className="num">Received</th>
+                <th className="num">Rejected</th>
                 <th className="num">Pending</th>
                 <th className="num">Unit Price</th>
                 <th className="num">Disc.</th>
@@ -515,7 +581,7 @@ export default function PODetails() {
                       </td>
                       <td>
                         <div>{it.brand_name}</div>
-                        <div className="muted" style={{ fontSize: 11 }}>{[it.category_name, it.product_type_name].filter(Boolean).join(' · ') || '—'}</div>
+                        <div className="muted" style={{ fontSize: 11 }}>{[it.category_name, it.subcategory_name, it.product_type_name].filter(Boolean).join(' · ') || '—'}</div>
                       </td>
                       <td>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -534,6 +600,7 @@ export default function PODetails() {
                           </div>
                         )}
                       </td>
+                      <td className="num">{Number(it.rejected_qty) > 0 ? <span style={{ color: 'var(--danger)' }}>{it.rejected_qty}</span> : 0}</td>
                       <td className="num">{pending}</td>
                       <td className="num">
                         <Money value={it.final_value_per_unit || it.purchase_price} />
@@ -553,7 +620,7 @@ export default function PODetails() {
                     </tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={13} style={{ background: '#f8fafc', padding: '12px 16px' }}>
+                        <td colSpan={14} style={{ background: '#f8fafc', padding: '12px 16px' }}>
                           <div className="row" style={{ gap: 20, flexWrap: 'wrap', fontSize: 13 }}>
                             <div><span className="muted">HSN / SAC:</span> <span className="mono">{it.hsn_sac || '—'}</span></div>
                             <div><span className="muted">Tax Category:</span> {it.tax_category || '—'}</div>
@@ -581,6 +648,8 @@ export default function PODetails() {
           </table>
         </div>
       </div>
+
+      <SourcingPanel po={po} />
 
       <div className="row">
         <div className="panel grow" style={{ minWidth: 320 }}>

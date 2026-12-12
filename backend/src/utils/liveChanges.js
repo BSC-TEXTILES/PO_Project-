@@ -37,6 +37,8 @@ export function changeEntity(url = '') {
   if (!m) return null;
   const [, first, , third] = m;
   if (IGNORED.has(first)) return null;
+  // Vendor portal writes (quotations, acknowledgements, dispatches) refresh the sourcing screens.
+  if (first === 'vendor-portal') return ['auth', 'notifications'].includes(m[2]) ? null : 'requisitions';
   // /api/products/:id/images → products
   if (first === 'products' || third === 'images') return 'products';
   if (first === 'users' && third === 'photo') return 'users';

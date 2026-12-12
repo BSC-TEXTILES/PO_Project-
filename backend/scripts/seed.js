@@ -5,6 +5,7 @@ import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { pool, query, newId } from '../src/config/db.js';
 import { selfTest } from '../src/utils/pricing.js';
+import { DEMO_VENDOR_ACCOUNTS } from '../src/utils/demoMode.js';
 import { scaleCatalogue, seedChat } from './seed-catalogue.js';
 
 selfTest();
@@ -93,6 +94,18 @@ async function main() {
     ['lr.view', 'lr', 'View LR tracking dashboards, shipments and timelines'],
     ['lr.manage', 'lr', 'Upload LR documents, confirm, sync and add shipment events'],
     ['dashboard.customize', 'dashboard', 'Customise own dashboard widgets and layout'],
+    // Migration 012 — sourcing workflow, finance, vendor portal administration
+    ['requisitions.view', 'requisition', 'View purchase requisitions, enquiries and quotations'],
+    ['requisitions.create', 'requisition', 'Create, edit and submit purchase requisitions'],
+    ['requisitions.publish', 'requisition', 'Approve requisitions and publish vendor enquiries'],
+    ['quotations.compare', 'requisition', 'Compare vendor quotations and see competing prices'],
+    ['quotations.recommend', 'requisition', 'Recommend vendors / split allocations for approval'],
+    ['requisitions.convert', 'requisition', 'Generate purchase orders from approved recommendations'],
+    ['invoices.view', 'finance', 'View supplier invoices and payment status'],
+    ['invoices.manage', 'finance', 'Record supplier invoices and run three-way matching'],
+    ['invoices.approve', 'finance', 'Approve matched invoices for payment (or override a mismatch with reason)'],
+    ['payments.manage', 'finance', 'Record supplier payments'],
+    ['vendors.manage', 'supplier', 'Create and manage vendor portal accounts'],
   ];
   for (const [code, module, description] of PERMISSIONS) {
     await query(`INSERT INTO permissions (code, module, description) VALUES ($1,$2,$3) ON DUPLICATE KEY UPDATE code = code`, [code, module, description]);
@@ -113,6 +126,8 @@ async function main() {
     ['division_supervisor', 'Division Supervisor'],
     ['product_team', 'Product Team'],
     ['operations_team', 'Operations Team'],
+    ['finance', 'Finance / Accounts'],
+    ['store_manager', 'Store Manager'],
   ];
   for (const [code, name] of ROLES) {
     await query(`INSERT INTO roles (code, name) VALUES ($1,$2) ON DUPLICATE KEY UPDATE code = code`, [code, name]);
@@ -129,6 +144,8 @@ async function main() {
     'videos.view', 'auctions.view', 'inventory.view', 'reports.view', 'po.view',
     'lr.view',
   ];
+  const SOURCING_MANAGER = ['requisitions.view', 'requisitions.create', 'requisitions.publish', 'quotations.compare',
+    'quotations.recommend', 'requisitions.convert', 'invoices.view', 'vendors.manage'];
   const ROLE_PERMS = {
     super_admin: ALL_PERMS,
     domain_admin: [...VIEW_PERMS, 'masters.manage', 'products.create', 'products.edit',
@@ -138,13 +155,16 @@ async function main() {
       'pricing.manage', 'videos.manage', 'import.manage', 'reports.export',
       'po.create', 'po.edit', 'po.submit', 'po.amend', 'po.issue', 'po.close', 'po.cancel',
       'po.commercial.override', 'approvals.view', 'approvals.act',
-      'receipt.view', 'receipt.create', 'audit.view', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize'],
+      'receipt.view', 'receipt.create', 'audit.view', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize',
+      ...SOURCING_MANAGER],
     purchase_manager: [...VIEW_PERMS, 'products.create', 'products.edit', 'reports.export',
       'po.create', 'po.edit', 'po.submit', 'po.amend', 'po.issue', 'po.close', 'po.cancel',
-      'po.commercial.override', 'approvals.view', 'approvals.act', 'lr.manage', 'dashboard.customize'],
+      'po.commercial.override', 'approvals.view', 'approvals.act', 'lr.manage', 'dashboard.customize',
+      ...SOURCING_MANAGER],
     purchase_executive: [...VIEW_PERMS, 'products.create',
-      'po.create', 'po.edit', 'po.submit', 'lr.manage', 'dashboard.customize'],
-    approver: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'dashboard.customize'],
+      'po.create', 'po.edit', 'po.submit', 'lr.manage', 'dashboard.customize',
+      'requisitions.view', 'requisitions.create', 'quotations.compare', 'quotations.recommend'],
+    approver: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'dashboard.customize', 'requisitions.view', 'quotations.compare'],
     // lr.confirm_delivery mirrors migration 011, whose grant finds no roles on a fresh
     // install (migrations run before this seed creates them).
     receiving_user: [...VIEW_PERMS, 'receipt.view', 'receipt.create', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize'],
@@ -153,14 +173,21 @@ async function main() {
       'manufacturers.manage', 'collections.manage', 'import.manage', 'reports.export',
       'dashboard.customize'],
     operations_team: [...VIEW_PERMS, 'approvals.view', 'approvals.act', 'receipt.view',
-      'receipt.create', 'pricing.manage', 'reports.export', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize'],
-    viewer: [...VIEW_PERMS],
+      'receipt.create', 'pricing.manage', 'reports.export', 'lr.manage', 'lr.confirm_delivery', 'dashboard.customize',
+      'requisitions.view', 'quotations.compare'],
+    viewer: [...VIEW_PERMS, 'requisitions.view', 'invoices.view'],
+    finance: ['dashboard.view', 'po.view', 'receipt.view', 'inventory.view', 'reports.view', 'reports.export',
+      'masters.view', 'lr.view', 'invoices.view', 'invoices.manage', 'invoices.approve', 'payments.manage',
+      'requisitions.view', 'audit.view', 'dashboard.customize'],
+    store_manager: ['dashboard.view', 'po.view', 'catalogue.view', 'products.view', 'masters.view', 'inventory.view',
+      'reports.view', 'receipt.view', 'receipt.create', 'lr.view', 'lr.manage', 'lr.confirm_delivery',
+      'requisitions.view', 'requisitions.create', 'approvals.view', 'approvals.act', 'dashboard.customize'],
     // Division Supervisor: strictly read-only, section-scoped (Men's section only
     // in the demo seed). Can browse the catalogue (read-only) and view PO
     // details and the restricted summary — no create/edit/submit/approve
     // rights at all (RB-001 / RB-018).
     division_supervisor: [...VIEW_PERMS],
-    auditor: [...VIEW_PERMS, 'audit.view'],
+    auditor: [...VIEW_PERMS, 'audit.view', 'requisitions.view', 'invoices.view'],
   };
   for (const [roleCode, permCodes] of Object.entries(ROLE_PERMS)) {
     for (const code of permCodes) {
@@ -368,6 +395,8 @@ async function main() {
     ['men.supervisor@bsc.local', 'men.supervisor', "Men's Section Division Supervisor", ['division_supervisor'], ['DVG'], ['MEN-SHIRTS', 'MEN-TROUSERS', 'MEN-TSHIRTS', 'MEN-ETHNIC', 'MEN-INNERWEAR', 'FOOTWEAR-M'], 'DS@12345'],
     ['product.team@bsc.local', 'product.team', 'Catalogue Product Team', ['product_team'], ['DVG', 'SMG', 'BLG'], [], 'PT@12345'],
     ['ops.dvg@bsc.local', 'ops.dvg', 'Davanagere Operations Team', ['operations_team'], ['DVG'], [], 'OP@12345'],
+    ['finance@bsc.local', 'finance', 'Finance and Accounts', ['finance'], ['DVG', 'SMG', 'BLG'], [], 'FN@12345'],
+    ['store.dvg@bsc.local', 'store.dvg', 'Davanagere Store Manager', ['store_manager'], ['DVG'], [], 'SM@12345'],
   ];
   for (const [email, username, fullName, roleCodes, divCodes, secCodes, password] of USERS) {
     // existing accounts are never touched
@@ -386,6 +415,17 @@ async function main() {
       await query(`INSERT INTO user_sections (user_id, section_id) VALUES ($1,$2) ON DUPLICATE KEY UPDATE user_id = user_id`, [uid, sections[sc]]);
     }
   }
+  // ---------- Vendor portal demo logins (one per seeded supplier) ----------
+  for (const v of DEMO_VENDOR_ACCOUNTS) {
+    const sup = (await query(`SELECT id FROM suppliers WHERE code = $1`, [v.supplierCode])).rows[0];
+    if (!sup) continue;
+    if ((await query(`SELECT 1 FROM vendor_users WHERE email = $1`, [v.email])).rows.length) continue;
+    await query(
+      `INSERT INTO vendor_users (id, supplier_id, email, full_name, password_hash) VALUES ($1,$2,$3,$4,$5)`,
+      [newId(), sup.id, v.email, v.fullName, await bcrypt.hash(v.password, 10)]);
+  }
+  console.log('✔ Vendor portal demo accounts seeded');
+
   // ---------- SCALE-UP: 30+ brands with providers, 1000+ products, team chat ----------
   await scaleCatalogue();
   await seedChat();

@@ -6,6 +6,7 @@ import Icon from '../components/Icon.jsx';
 import Modal from '../components/Modal.jsx';
 import CSVImportModal from '../components/CSVImportModal.jsx';
 import { CardSkeleton } from '../components/Skeletons.jsx';
+import ImageRightsDialog from '../components/ImageRightsDialog.jsx';
 
 export default function Brands() {
   const { user, hasPermission } = useAuth();
@@ -79,12 +80,16 @@ export default function Brands() {
     setSaving(false);
   };
 
-  const uploadLogo = async (brandId, file) => {
+  // A logo is uploaded only after the user records its source and licence.
+  const [pendingLogo, setPendingLogo] = useState(null); // { brandId, file }
+  const uploadLogo = async (brandId, file, rights = {}) => {
     setUploading(brandId);
     try {
       const fd = new FormData();
       fd.append('file', file);
+      for (const [k, v] of Object.entries(rights)) if (v) fd.append(k, v);
       await api.post(`/brands/${brandId}/logo`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setPendingLogo(null);
       load();
     } catch (e) { setError(errMessage(e)); }
     setUploading(null);
@@ -197,11 +202,14 @@ export default function Brands() {
                   accept="image/*"
                   ref={(el) => { fileRef.current[b.id] = el; }}
                   style={{ display: 'none' }}
-                  onChange={(e) => { if (isAdmin && e.target.files[0]) uploadLogo(b.id, e.target.files[0]); e.target.value = ''; }}
+                  onChange={(e) => { if (isAdmin && e.target.files[0]) setPendingLogo({ brandId: b.id, file: e.target.files[0] }); e.target.value = ''; }}
                 />
               </div>
               <div className="brand-card-info">
                 <div className="brand-card-name">{b.brand_name}</div>
+                {((!b.logo_url && b.image_url) || /unverified/i.test(b.logo_license || '')) && (
+                  <div className="muted" style={{ fontSize: 11 }} title="This image was found automatically; its licence has not been confirmed. Upload a licensed logo to replace it.">Image licence unverified</div>
+                )}
                 <div className="brand-card-meta">
                   <span className="mono">{b.brand_number}</span>
                   {b.brand_code && <span>· {b.brand_code}</span>}
@@ -326,6 +334,10 @@ export default function Brands() {
         onClose={() => setImportOpen(false)}
         onSuccess={() => { load(); setTimeout(() => setImportOpen(false), 1500); }}
       />
+      {pendingLogo && (
+        <ImageRightsDialog title="Upload brand logo" files={[pendingLogo.file]} busy={uploading === pendingLogo.brandId}
+          onCancel={() => setPendingLogo(null)} onConfirm={(rights) => uploadLogo(pendingLogo.brandId, pendingLogo.file, rights)} />
+      )}
     </div>
   );
 }

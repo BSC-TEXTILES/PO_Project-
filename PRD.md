@@ -146,3 +146,44 @@ BSC Textiles operates large retail outlets and manufacturing fulfillment centers
 - **Notifications:** in-app for status changes, delays, sync failures and pending receipts. An optional outbound webhook can relay them to WhatsApp or email.
 - **Reports:** 10 report types, exported as JSON, CSV, Excel or PDF with branding.
 - **Tests:** `npm run test:logistics` (needs a test DB; see TESTING notes in MEMORY.md).
+
+## Module 8: Sourcing, Vendor Portal, Invoice Matching and Nine-Module Navigation (December 2026)
+
+**Goal:** one connected, auditable chain, using real database records at every step:
+
+> Purchase request → vendor enquiry → vendor quotations → comparison → recommendation → approval → purchase order → vendor acknowledgement → dispatch & LR → goods receipt (GRN) → inventory → invoice matching → payment → closure
+
+### Navigation
+- **Modules:** the sidebar has nine modules: Dashboard, Products, Suppliers, Purchase Orders, Approvals, Goods Receiving, Inventory, Reports and Administration.
+- **Permissions:** every link keeps its permission check, and the Division Supervisor still sees only Dashboard, Products, Purchase Orders and Approvals.
+- **Live Workflow:** a block above the modules shows the 14 stages with live database counts and an attention count. It refreshes on live-change events and every 60 seconds. Clicking a stage opens `/workflow/:stage`, which lists the records waiting there.
+
+### User stories
+| ID | As a… | I can… |
+|---|---|---|
+| SRC-01 | Buyer | Raise a multi-line purchase request for BEL, DAV or SHI. Lines can be linked to catalogue products. Budget and target price stay internal |
+| SRC-02 | Purchase manager | Publish it as a broadcast to eligible approved vendors (by capability, brand, keyword or history) or as a private enquiry to chosen vendors, with a deadline |
+| SRC-03 | Vendor | Sign in to the separate vendor portal (`/vendor`). I see only my own enquiries, quotations and orders, and never competitors, budgets or target prices |
+| SRC-04 | Vendor | Save a draft quotation, submit it (each submission is a stored version), upload product images and documents, and answer revision requests |
+| SRC-05 | Buyer | Compare offers per line: net price, lowest flag, stock, MOQ, lead time, terms, validity, rating, on-time and rejection performance, and previous purchase price |
+| SRC-06 | Buyer | Recommend an allocation, split across vendors if needed. The quantity must be allocated exactly, and a reason is required when a vendor is not the lowest |
+| SRC-07 | Approver | Approve, approve with conditions, reject, ask for clarification, or delegate, on the existing approval hierarchy. I cannot approve my own recommendation unless policy allows it |
+| SRC-08 | Purchase manager | Generate purchase orders from the approved award only, one per vendor. Generating again never duplicates them |
+| SRC-09 | Vendor | Acknowledge an issued PO, then record the dispatch with LR number and transporter. BSC staff are notified |
+| SRC-10 | Finance | Record a supplier invoice and have it matched three ways (PO price, GRN-accepted quantity, tax and charges). A mismatch can be approved only with a reason. Payments are recorded, partial or full, without overpayment |
+| SRC-11 | Auditor | See an append-only history with user, role, time, IP and device for staff and vendor actions |
+| IMG-01 | Admin | Upload a brand logo or product image only after recording its source and licence and confirming BSC's right to use it. Automatic image lookup is off by default |
+
+### Roles added
+- **Finance / Accounts** (`finance`): invoices and payments.
+- **Store Manager** (`store_manager`): receiving and inventory.
+- Existing roles keep their grants. The new sourcing permissions are added for the domain admin, purchase manager, purchase executive, approver, operations, viewer and auditor roles.
+
+### Acceptance scenario (automated)
+`node backend/tests/sourcing.e2e.mjs` runs on a test database and checks 89 assertions. The scenario is 500 men's white formal shirts with three vendors:
+- One vendor's quotation is revised; the award is split 300/200 with a reason.
+- A two-level approval includes a clarification round.
+- Two POs are generated and issued, then acknowledged and dispatched by the vendor.
+- The GRN records 10 rejected units; a mismatched invoice is caught and cancelled.
+- The corrected invoice is approved and paid in two parts, so its status becomes `paid`. Closing the PO itself is not part of the scenario: 200 of the 300 units were received.
+- Isolation and security checks run throughout.

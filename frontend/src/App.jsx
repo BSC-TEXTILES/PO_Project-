@@ -57,6 +57,17 @@ const Checkout = lazy(() => import('./pages/Checkout.jsx'));
 const ImportData = lazy(() => import('./pages/ImportData.jsx'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage.jsx'));
 
+// Sourcing workflow, finance and inventory
+const Requisitions = lazy(() => import('./pages/Requisitions.jsx'));
+const RequisitionForm = lazy(() => import('./pages/RequisitionForm.jsx'));
+const RequisitionDetail = lazy(() => import('./pages/RequisitionDetail.jsx'));
+const Invoices = lazy(() => import('./pages/Invoices.jsx'));
+const WorkflowStage = lazy(() => import('./pages/WorkflowStage.jsx'));
+const Inventory = lazy(() => import('./pages/Inventory.jsx'));
+const VendorAccounts = lazy(() => import('./pages/VendorAccounts.jsx'));
+// Vendor portal: a separate app with its own sign-in (never the staff session)
+const VendorApp = lazy(() => import('./vendor/VendorApp.jsx'));
+
 // LR Tracking & Logistics Management
 const LogisticsLayout = lazy(() => import('./pages/Logistics/LogisticsLayout.jsx'));
 const LogisticsDashboard = lazy(() => import('./pages/Logistics/LogisticsDashboard.jsx'));
@@ -126,6 +137,17 @@ export default function App() {
     localStorage.setItem('poms_sidebar', collapsed ? '1' : '0');
   }, [collapsed]);
 
+  // The vendor portal does not depend on staff sign-in at all.
+  if (location.pathname === '/vendor' || location.pathname.startsWith('/vendor/')) {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<PageSkeleton title="Opening the vendor portal…" />}>
+          <VendorApp />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
   // While auth is initialising, display responsive skeleton
   if (loading) {
     return (
@@ -183,6 +205,14 @@ export default function App() {
                 <Route path="/purchase-orders" element={<RequireAuth permission="po.view"><POList /></RequireAuth>} />
                 <Route path="/purchase-orders/new" element={<RequireAuth permission="po.create"><POCreate /></RequireAuth>} />
                 <Route path="/purchase-orders/:id" element={<RequireAuth permission="po.view"><PODetails /></RequireAuth>} />
+                <Route path="/requisitions" element={<RequireAuth permission="requisitions.view"><Requisitions /></RequireAuth>} />
+                <Route path="/requisitions/new" element={<RequireAuth permission="requisitions.create"><RequisitionForm key="new" /></RequireAuth>} />
+                <Route path="/requisitions/:id" element={<RequireAuth permission="requisitions.view"><RequisitionDetail /></RequireAuth>} />
+                <Route path="/requisitions/:id/edit" element={<RequireAuth permission="requisitions.create"><RequisitionForm key="edit" /></RequireAuth>} />
+                <Route path="/invoices" element={<RequireAuth permission="invoices.view"><Invoices /></RequireAuth>} />
+                <Route path="/workflow/:stage" element={<RequireAuth><WorkflowStage /></RequireAuth>} />
+                <Route path="/inventory" element={<RequireAuth permission="inventory.view"><Inventory /></RequireAuth>} />
+                <Route path="/vendor-accounts" element={<RequireAuth permission="vendors.manage"><VendorAccounts /></RequireAuth>} />
 
                 {/* LR Tracking & Logistics — lr.view; actions are checked again by the API */}
                 <Route path="/lr-tracking" element={<RequireAuth permission="lr.view"><LogisticsLayout /></RequireAuth>}>

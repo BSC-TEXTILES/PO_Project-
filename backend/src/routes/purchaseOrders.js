@@ -34,7 +34,7 @@ function dedupe(arr) {
   return [...new Set(arr.filter(Boolean))];
 }
 
-async function getSetting(key, fallback) {
+export async function getSetting(key, fallback) {
   const { rows } = await query('SELECT value FROM settings WHERE `key` = $1', [key]);
   return rows[0] ? rows[0].value : fallback;
 }
@@ -66,7 +66,7 @@ function assertPOScope(req, po) {
   }
 }
 
-async function nextPoNumber(client, divisionId, divisionCode) {
+export async function nextPoNumber(client, divisionId, divisionCode) {
   const year = new Date().getFullYear();
   return nextNumber(client, `PO-${divisionCode}`, divisionId, year);
 }
@@ -105,7 +105,7 @@ const COLOUR_SNAPSHOT_SQL = (c) => `REPLACE(JSON_OBJECT(
   ${JSON_BOOL_SENTINEL}, IF(${c}.is_custom, 'true', 'false'))`;
 
 // §20.3 historical snapshot principle (SYS-02): freeze display values into the PO.
-async function writeSnapshots(client, poId) {
+export async function writeSnapshots(client, poId) {
   await client.query(
     `UPDATE purchase_order_items i
        JOIN products p ON p.id = i.product_id
@@ -186,7 +186,7 @@ async function priceLine(client, line, po, policy, req) {
 }
 
 // Recompute + persist all lines and order totals. Used by create, update and submit (RB-017).
-async function persistLines(client, po, lines, req, policy) {
+export async function persistLines(client, po, lines, req, policy) {
 
   await client.query(`DELETE FROM purchase_order_items WHERE po_id = $1`, [po.id]);
   let subtotal = 0;
@@ -335,7 +335,7 @@ async function assertHeaderValues(client, h) {
   }
 }
 
-async function assertActiveRefs(client, h, user) {
+export async function assertActiveRefs(client, h, user) {
   await assertHeaderValues(client, h);
 
   // Division: prefer explicit h.divisionId; fall back to user's first authorized division,
@@ -378,7 +378,7 @@ async function assertActiveRefs(client, h, user) {
   return { div };
 }
 
-const PO_POLICY_DEFAULTS = { gst_percent: 18, max_discount_percent: 15, max_margin_percent: 60 };
+export const PO_POLICY_DEFAULTS = { gst_percent: 18, max_discount_percent: 15, max_margin_percent: 60 };
 
 // Statuses in which a PO is still waiting for goods; past its expected
 // delivery date such a PO counts as overdue.
@@ -641,7 +641,7 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
               sup.pan AS supplier_pan, sup.address AS supplier_address, sup.contact_person AS supplier_contact_person,
               sup.mobile AS supplier_phone, sup.email AS supplier_email,
               sup.payment_terms AS supplier_payment_terms, sup.status AS supplier_status,
-              sup.internal_rating AS supplier_rating, sup.notes AS supplier_notes,
+              sup.internal_rating AS supplier_rating, sup.notes AS supplier_notes, sup.logo_url AS supplier_logo_url,
               loc.name AS location_name, loc.code AS location_code, loc.address AS location_address,
               loc.city AS location_city, loc.state AS location_state,
               loc.contact_person AS location_contact_person, loc.phone AS location_phone,
@@ -676,11 +676,17 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
             (SELECT JSON_ARRAYAGG(JSON_OBJECT('sizeLabel', q.size_label, 'quantity', q.quantity))
                FROM purchase_order_quantities q WHERE q.po_item_id = i.id) AS quantities,
             (SELECT COALESCE(SUM(ri.accepted_qty),0) FROM receipt_items ri JOIN receipts rc ON rc.id = ri.receipt_id
-              WHERE ri.po_item_id = i.id AND rc.status = 'posted') AS accepted_qty
+              WHERE ri.po_item_id = i.id AND rc.status = 'posted') AS accepted_qty,
+            (SELECT COALESCE(SUM(ri.received_qty),0) FROM receipt_items ri JOIN receipts rc ON rc.id = ri.receipt_id
+              WHERE ri.po_item_id = i.id AND rc.status = 'posted') AS received_qty,
+            (SELECT COALESCE(SUM(ri.rejected_qty + ri.damaged_qty),0) FROM receipt_items ri JOIN receipts rc ON rc.id = ri.receipt_id
+              WHERE ri.po_item_id = i.id AND rc.status = 'posted') AS rejected_qty,
+            sc.name AS subcategory_name
        FROM purchase_order_items i
        JOIN products p ON p.id = i.product_id
        JOIN brands b ON b.id = p.brand_id
        LEFT JOIN categories cat ON cat.id = p.category_id
+       LEFT JOIN categories sc ON sc.id = p.subcategory_id
        LEFT JOIN product_types pt ON pt.id = p.product_type_id
        LEFT JOIN colours c ON c.id = i.colour_id
       WHERE i.po_id = $1 ORDER BY i.line_no`, [po.id])).rows;
@@ -688,6 +694,7 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
   const items = rawItems.map((it) => ({
     ...it,
     primary_image_url: it.primary_image_key ? publicUrl(it.primary_image_key) : null,
+    remaining_qty: Math.max(0, Number(it.total_quantity) - Number(it.accepted_qty || 0)),
   }));
 
   const discounts = (await query(`SELECT * FROM purchase_order_discounts WHERE po_id=$1`, [po.id])).rows;
@@ -718,7 +725,8 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
 
   // PO timeline (§17.3): audit events + approval actions + receipts, chronological
   const timeline = (await query(
-    `(SELECT occurred_at, 'audit' AS kind, action_type AS title, COALESCE(u.full_name, 'System') AS actor
+    `(SELECT occurred_at, 'audit' AS kind, action_type AS title,
+             COALESCE(u.full_name, IF(al.user_role = 'vendor', 'Vendor (portal)', 'System')) AS actor
         FROM audit_logs al LEFT JOIN users u ON u.id = al.user_id
        WHERE al.entity_type = 'purchase_order' AND al.entity_id = $1)
      UNION ALL
@@ -732,8 +740,42 @@ r.get('/:id', PO_VIEW, ah(async (req, res) => {
        FROM purchase_order_remarks rm JOIN users u ON u.id = rm.user_id
       WHERE rm.po_id = $1 ORDER BY rm.created_at DESC`, [po.id])).rows;
 
+  // Sourcing links (requisition → quotation → recommendation approval), vendor
+  // dispatch notices and, for finance-enabled users, invoices and payments.
+  let sourcing = null;
+  let vendorDispatches = [];
+  let invoices = null;
+  try {
+    if (po.requisition_id) {
+      const { rows: [rq] } = await query(
+        `SELECT pr.id, pr.pr_number, pr.title, pr.status, u.full_name AS requested_by
+           FROM purchase_requisitions pr LEFT JOIN users u ON u.id = pr.created_by WHERE pr.id = $1`, [po.requisition_id]);
+      const { rows: [qt] } = po.quotation_id ? await query(
+        `SELECT id, quotation_number, version, submitted_at, valid_until FROM vendor_quotations WHERE id = $1`, [po.quotation_id]) : { rows: [] };
+      const { rows: decisions } = await query(
+        `SELECT a.action, a.level_no, a.comments, a.created_at, u.full_name AS approver_name
+           FROM requisition_approval_actions a JOIN requisition_approvals ra ON ra.id = a.approval_id JOIN users u ON u.id = a.approver_id
+          WHERE ra.requisition_id = $1 ORDER BY a.created_at`, [po.requisition_id]);
+      const { rows: awards } = await query(
+        `SELECT allocated_quantity, unit_price, discount_percent, is_lowest, reason FROM quotation_awards WHERE po_id = $1`, [po.id]);
+      sourcing = { requisition: rq || null, quotation: qt || null, approvalDecisions: decisions, awards };
+    }
+    vendorDispatches = (await query(
+      `SELECT dispatch_date, lr_number, transporter_name, vehicle_number, invoice_number, package_count, dispatched_quantity,
+              expected_delivery_date, remarks, created_at FROM vendor_dispatches WHERE po_id = $1 ORDER BY created_at`, [po.id])).rows;
+    if (req.user.isSuperAdmin || req.user.permissions.includes('invoices.view')) {
+      invoices = (await query(
+        `SELECT si.id, si.invoice_ref, si.invoice_number, si.invoice_date, si.status, si.grand_total, si.paid_amount,
+                (SELECT JSON_ARRAYAGG(JSON_OBJECT('ref', p.payment_ref, 'amount', p.amount, 'date', p.payment_date, 'mode', p.mode))
+                   FROM supplier_payments p WHERE p.invoice_id = si.id) AS payments
+           FROM supplier_invoices si WHERE si.po_id = $1 ORDER BY si.created_at`, [po.id])).rows;
+    }
+  } catch (e) {
+    if (e.code !== 'ER_NO_SUCH_TABLE') throw e; // database without migration 012
+  }
+
   const [flagged] = withOverdueFlag([header]);
-  res.json({ data: { ...flagged, items, discounts, taxes, charges, approvals, approvalActions, receipts, lrTracking, timeline, internalRemarks } });
+  res.json({ data: { ...flagged, items, discounts, taxes, charges, approvals, approvalActions, receipts, lrTracking, timeline, internalRemarks, sourcing, vendorDispatches, invoices } });
 }));
 
 // Helper to bundle all PO details + company settings for export

@@ -441,6 +441,10 @@ r.post('/brands', requireAnyPermission(['masters.manage', 'brands.manage', 'po.c
       `INSERT INTO brands (id, brand_number, brand_serial, brand_name, brand_code, manufacturer, qr_code, image_url)
        VALUES ($8, $1,$2,$3,$4,$5,$6,$7)`,
       [brandNumber, brandSerial, brandName, brandCode || null, manufacturer || null, qrCode, imageUrl, newBrandId]);
+    if (imageUrl) {
+      // Automatic lookup (BRAND_IMAGE_AUTOFETCH): record where it came from; licence not verified.
+      await client.query(`UPDATE brands SET logo_source_url = $2, logo_license = 'unverified (automatic lookup)' WHERE id = $1`, [newBrandId, imageUrl]);
+    }
     const { rows: [brand] } = await client.query(`SELECT * FROM brands WHERE id = $1`, [newBrandId]);
 
     if (Array.isArray(collectionIds) && collectionIds.length) {
@@ -456,6 +460,15 @@ r.post('/brands', requireAnyPermission(['masters.manage', 'brands.manage', 'po.c
 
 r.post('/brands/:id/logo', MANAGE_BRANDS, upload.single('file'), ah(async (req, res) => {
   if (!req.file) throw badRequest('file is required (multipart field "file")');
+  if (!/^image\/(jpeg|png|webp|gif|svg\+xml|avif)$/i.test(String(req.file.mimetype))) {
+    removeStored(fileStorageKey(req.file.path));
+    throw badRequest('Logos must be JPG, PNG, WEBP, GIF, SVG or AVIF images');
+  }
+  const meta = {
+    sourceUrl: typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.trim().slice(0, 500) || null : null,
+    license: typeof req.body?.license === 'string' ? req.body.license.trim().slice(0, 120) || null : null,
+    attribution: typeof req.body?.attribution === 'string' ? req.body.attribution.trim().slice(0, 255) || null : null,
+  };
 
 
   const brand = (await query(`SELECT id, logo_url FROM brands WHERE id=$1`, [req.params.id])).rows[0];
@@ -466,6 +479,13 @@ r.post('/brands/:id/logo', MANAGE_BRANDS, upload.single('file'), ah(async (req, 
   await query(
     `UPDATE brands SET logo_url=$2 WHERE id=$1`,
     [req.params.id, url]);
+  // Source / licence metadata (migration 012). Older databases simply skip it.
+  await query(`UPDATE brands SET logo_source_url=$2, logo_license=$3, logo_attribution=$4 WHERE id=$1`,
+    [req.params.id, meta.sourceUrl, meta.license || 'uploaded by BSC (owner to confirm rights)', meta.attribution]).catch(() => {});
+  await logAudit({ query }, {
+    userId: req.user.id, role: req.user.roles.join(','), actionType: 'logo_replaced', entityType: 'brand', entityId: req.params.id,
+    beforeValue: { logo_url: brand.logo_url }, afterValue: { logo_url: url, ...meta },
+  });
   const { rows } = await query(`SELECT * FROM brands WHERE id = $1`, [req.params.id]);
   res.json({ data: rows[0] });
 }));

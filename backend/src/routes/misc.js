@@ -3,7 +3,7 @@ import { query, pool } from '../config/db.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 import { badRequest, ah } from '../utils/httpError.js';
 import { logAudit } from '../utils/audit.js';
-import { isDemoMode, publicDemoAccounts } from '../utils/demoMode.js';
+import { isDemoMode, publicDemoAccounts, publicDemoVendorAccounts } from '../utils/demoMode.js';
 const r = Router();
 
 // Public boot flags for the unauthenticated login/tracking page (the response
@@ -13,7 +13,7 @@ const r = Router();
 export function publicSettings(req, res) {
   const demoMode = isDemoMode();
   res.set('Cache-Control', 'no-store');
-  res.json({ demoMode, demoAccounts: publicDemoAccounts() });
+  res.json({ demoMode, demoAccounts: publicDemoAccounts(), demoVendorAccounts: publicDemoVendorAccounts() });
 }
 r.get('/settings/public', publicSettings);
 

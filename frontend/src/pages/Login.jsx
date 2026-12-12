@@ -97,6 +97,7 @@ export default function Login() {
             </section>
           )}
           {!mfaUserId && <p className="auth-register">New to the team? <Link to="/signup">Create an account</Link></p>}
+          {!mfaUserId && <p className="auth-register">Supplier? <a href="/vendor/login">Sign in to the vendor portal</a></p>}
           <footer className="auth-legal"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of use</Link></footer>
         </div>
       </main>

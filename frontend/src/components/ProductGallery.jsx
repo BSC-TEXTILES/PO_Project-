@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import api, { errMessage, uploadFile } from '../api.js';
+import api, { errMessage } from '../api.js';
 import Icon from './Icon.jsx';
+import ImageRightsDialog from './ImageRightsDialog.jsx';
 
 // Shared product image gallery — upload, set primary, delete.
 // Backed by POST/GET /api/products/:id/images (images persisted in product_images).
@@ -9,6 +10,7 @@ export default function ProductGallery({ product, canManage, onChanged }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+  const [pending, setPending] = useState(null); // files waiting for their source / licence
 
   const load = useCallback(() => {
     api.get(`/products/${product.id}/images`)
@@ -17,17 +19,24 @@ export default function ProductGallery({ product, canManage, onChanged }) {
   }, [product.id]);
   useEffect(load, [load]);
 
-  async function upload(e) {
+  function pick(e) {
     const files = Array.from(e.target.files || []);
-    if (!files.length) return;
+    e.target.value = '';
+    if (files.length) setPending(files);
+  }
+
+  async function upload(rights) {
     setBusy(true); setError('');
     try {
-      await uploadFile(`/products/${product.id}/images`, files);
+      const fd = new FormData();
+      for (const f of pending) fd.append('files', f);
+      for (const [k, v] of Object.entries(rights)) if (v) fd.append(k, v);
+      await api.post(`/products/${product.id}/images`, fd, { timeout: 120000, headers: { 'Content-Type': 'multipart/form-data' } });
+      setPending(null);
       onChanged?.();
       load();
-    } catch (err) { setError(errMessage(err)); }
+    } catch (err) { setError(errMessage(err)); setPending(null); }
     setBusy(false);
-    e.target.value = '';
   }
 
   async function makePrimary(img) {
@@ -52,15 +61,16 @@ export default function ProductGallery({ product, canManage, onChanged }) {
             <button className="btn sm primary" disabled={busy} onClick={() => fileRef.current?.click()}>
               <Icon name="upload" size={14} /> {busy ? 'Uploading…' : 'Upload images'}
             </button>
-            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={upload} />
+            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple hidden onChange={pick} />
           </>
         )}
       </div>
       {error && <div className="alert error">{error}</div>}
+      {pending && <ImageRightsDialog title="Upload product images" files={pending} busy={busy} onCancel={() => setPending(null)} onConfirm={upload} />}
       <div className="gallery-grid">
         {(images || []).map((img) => (
           <div key={img.id} className="gallery-cell">
-            <img src={img.url} alt={img.file_name} loading="lazy" />
+            <img src={img.url} alt={img.file_name} loading="lazy" title={img.license ? `Licence: ${img.license}${img.attribution ? ` · ${img.attribution}` : ''}` : 'Licence not recorded'} />
             {img.is_primary && <span className="chip primary-tag">Primary</span>}
             {canManage && (
               <div className="gallery-actions">

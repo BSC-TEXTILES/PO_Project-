@@ -250,3 +250,76 @@ Location scope: pass `location=BEL|DAV|SHI|ALL`. Users without `lr.all_locations
 | POST | `/webhooks/:code` | **Public.** Transporter push. Needs header `X-Webhook-Secret`. Events are deduplicated by `external_event_id` |
 
 Live updates: every change broadcasts entity `lr_tracking` on `/ws/notify`.
+
+## Sourcing workflow, vendor portal and finance (December 2026)
+
+Migration `012_sourcing_workflow.sql` adds these routes. Money is returned as DECIMAL strings, with totals always recalculated by the server. Each write is transactional and audited (`audit_logs`, or `vendor_audit_logs` for vendor actions), and broadcasts a live change (`requisitions`, `invoices` or `purchase_orders`).
+
+### Purchase requisitions — `/api/requisitions`
+Permissions: `requisitions.view` / `.create` / `.publish` / `.convert`, `quotations.compare` / `.recommend`, `approvals.view` / `.act`. Division and collection scope apply to every route.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/?status=a,b&search=&mine=1&page=&pageSize=` | List with line, quantity, invited and quote counts |
+| GET | `/approvals/queue` | Recommendations waiting at the caller's level. The author's own are hidden unless `sourcing_allow_self_approval` is `true` |
+| GET | `/:id` | Detail: items, invitations, quotations (prices only with `quotations.compare`), awards, approval rounds with actions, levels, POs, attachments, timeline, and `can` flags |
+| POST | `/` | Create a draft. Header plus `items[]`, where each item has `productName`, `quantity` and optionally `productId`, `brandName`, `specifications`, `qualitySpecs`, `colour`, `sizeLabel`, `unit` and `targetPrice`. `idempotencyKey` (UUID) makes it safe to retry |
+| PUT | `/:id` | Edit a draft or rejected request. `rowVersion` returns 409 when stale |
+| PATCH | `/:id/items/:itemId` | Link or unlink a catalogue product: `{productId}` |
+| POST | `/:id/submit`, `/:id/publish`, `/:id/invite`, `/:id/close-quotes` | Workflow steps. `publish` takes `{quoteDeadline, supplierIds?}`. A broadcast invites every eligible approved vendor plus the preferred vendors; a private enquiry invites only the preferred vendors |
+| POST | `/:id/reject` `{reason, sendBack?}`, `/:id/cancel` `{reason}` | Reject or send back; cancel |
+| GET | `/:id/eligible-vendors` | Vendors that are active, approved and serve this location, matched by capability, brand, keyword or past orders. Each comes with `reasons[]` |
+| GET | `/:id/comparison` | Per line: offers sorted by net price with `isLowest`, validity, stock, MOQ, lead time, terms, rating, performance (on-time and rejection %), and the previous purchase price |
+| POST | `/:id/quotations/:qid/request-revision` | `{note}` — the vendor gets the quotation back for revision |
+| POST | `/:id/recommend` | `{allocations:[{requisitionItemId, quotationItemId, quantity, reason?}], comments, rowVersion}`. The quantity for each line must be allocated exactly. A split between vendors is allowed. A vendor that is not the lowest needs a `reason`. Opens an approval round on the matching `approval_rules` |
+| POST | `/:id/approval-action` | `{action: approved / conditional / rejected / clarification / delegated, comments, delegateToUserId?}`. Comments are required for conditional, rejected and clarification. Authority is checked against the level's role or user, or the delegate |
+| GET | `/:id/delegates` | Active users in the request's location who may approve, excluding the caller and the recommender |
+| POST | `/:id/resubmit` `{comments}` | Answer a clarification and start a new round with the same allocation |
+| POST | `/:id/generate-po` | Idempotent. Creates one PO per vendor, collection and tax rate from the approved award only, with status `approved`. A second call returns `alreadyGenerated: true` |
+
+### Vendor portal — `/api/vendor-portal`
+Separate authentication: `vendor_sessions` bearer tokens, 60-minute idle timeout and 12-hour maximum. A staff token is refused here and a vendor token is refused by every staff route. Login is rate-limited and locks the account for 15 minutes after 5 failures. Unknown emails get the same error as wrong passwords.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/auth/login`, `/auth/logout`, `/auth/change-password`; GET `/auth/me` | Session |
+| GET | `/dashboard`, `/notifications`; POST `/notifications/read` | Counts and notifications |
+| GET | `/enquiries?status=open,closed,declined,all`, `/enquiries/:invitationId` | Only the vendor's own invitations. Budget, target price, requester and other vendors are never returned |
+| POST | `/enquiries/:id/acknowledge`, `/enquiries/:id/decline` `{reason}` | Respond to an invitation |
+| PUT | `/enquiries/:id/quotation` | Save a draft. Editing a submitted quotation turns it back into a draft |
+| POST | `/enquiries/:id/quotation/submit` | Save and submit in one transaction, and snapshot a version. Submitting the same version twice returns 409 |
+| GET | `/quotations?status=drafts,submitted,revisions,won,lost`, `/quotations/:id` | The vendor's own quotations |
+| POST | `/quotations/:id/documents` | Multipart `files`, `docType` = `document` or `product_image` (images only), and optionally `quotationItemId` |
+| GET | `/documents`; DELETE `/documents/:docId` | Delete is a soft delete |
+| GET | `/orders`, `/orders/:id` | Only issued, partially received, received or closed POs of this vendor |
+| POST | `/orders/:id/acknowledge` `{reference?}`, `/orders/:id/dispatch` | A dispatch needs an acknowledgement first. It needs `dispatchDate` and an LR number or transporter |
+| GET / PUT | `/profile` | Contact fields only; tax and bank details change through BSC |
+
+### Supplier invoices and payments — `/api/invoices`
+Permissions: `invoices.view`, `invoices.manage`, `invoices.approve`, `payments.manage`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/?status=&poId=&search=&page=` | List |
+| GET | `/po-candidates`, `/po/:poId/lines` | POs with accepted goods not yet invoiced; the matchable lines with accepted, invoiced and PO price, plus the PO tax rate |
+| GET | `/:id` | Invoice with items, payments and outstanding amount |
+| POST | `/` | `{poId, invoiceNumber, invoiceDate, dueDate?, taxAmount, freight, otherCharges, declaredTotal?, items:[{poItemId, quantity, unitPrice}]}`. Three-way match: quantity within accepted minus already invoiced, price within the PO price plus `invoice_price_tolerance_percent`, tax within ₹1 of the PO rate, and charges within the PO charges. The result is `matched` or `mismatch` with `issues[]`. A duplicate supplier invoice number returns 409 |
+| POST | `/:id/rematch`, `/:id/approve` `{overrideReason}`, `/:id/cancel` `{reason}` | Approving a mismatch needs a reason |
+| POST | `/:id/payments` | `{amount, paymentDate, mode, referenceNo, idempotencyKey}`. Approved invoices only. The amount cannot exceed the outstanding balance and the date cannot be in the future. Sets the status to `partially_paid` or `paid` |
+
+### Live workflow — `/api/workflow`
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/summary` | Database counts and the attention count for each of the 14 stages the caller may see (requests → completed), within the caller's scope |
+| GET | `/stage/:key` | Up to 200 records at that stage, each with a `link` |
+| GET | `/po/:id/chain` | Full requisition-to-payment history of one PO |
+
+### Vendor administration — `/api/vendor-accounts` (`vendors.manage`)
+GET `/` lists vendor users. POST `/` creates one; the initial password must have at least 8 characters with letters and digits. PATCH `/:id` changes name, mobile or status; deactivating a user ends their sessions. POST `/:id/reset-password` resets the password. GET and PUT `/capabilities/:supplierId` read and write `{capabilities:[{sectionId, categoryId, keyword}], isApproved}`. GET `/activity` returns the vendor audit (`audit.view` or `vendors.manage`).
+
+### Changed endpoints
+- `GET /api/purchase-orders/:id` now also returns `supplier_logo_url` and, per item, `received_qty`, `rejected_qty`, `remaining_qty` and `subcategory_name`. It also returns `sourcing` {requisition, quotation, approvalDecisions, awards}, `vendorDispatches`, and `invoices` (`invoices.view` only).
+- `POST /api/brands/:id/logo` and `POST /api/products/:id/images` accept images only, plus optional `sourceUrl`, `license` and `attribution` fields. These are stored with the image and in the audit log.
+- `GET /api/settings/public` also returns `demoVendorAccounts` (demo mode only).
+- Automatic brand-image lookup (Wikipedia) runs only when `BRAND_IMAGE_AUTOFETCH=true`. Images found that way are marked `logo_license = 'unverified (automatic lookup)'`.
+- Audit rows now record `user_agent` next to `ip_address`.

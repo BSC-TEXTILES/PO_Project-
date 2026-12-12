@@ -31,6 +31,11 @@ import trackingRoutes from './routes/tracking.js';
 import lrRoutes from './routes/lrTracking.js';
 import logisticsRoutes from './routes/logistics.js';
 import dashboardRoutes from './routes/dashboard.js';
+import requisitionRoutes from './routes/requisitions.js';
+import vendorPortalRoutes from './routes/vendorPortal.js';
+import vendorAccountRoutes from './routes/vendorAccounts.js';
+import invoiceRoutes from './routes/invoices.js';
+import workflowRoutes from './routes/workflow.js';
 import { liveChangeMiddleware } from './utils/liveChanges.js';
 import { requestContext } from './utils/requestContext.js';
 
@@ -146,6 +151,14 @@ app.use('/api', liveChangeMiddleware);
 // Logistics first: its transporter webhook is public and must not reach the
 // '/api'-mounted routers below, which authenticate every request.
 app.use('/api/logistics', logisticsRoutes);
+// Vendor portal: its own sessions (vendor_sessions). Mounted before the '/api'
+// routers below, which would reject a vendor token as an internal session.
+app.use('/api/vendor-portal', vendorPortalRoutes);
+// Sourcing, finance and workflow (internal users).
+app.use('/api/requisitions', requisitionRoutes);
+app.use('/api/vendor-accounts', vendorAccountRoutes);
+app.use('/api/invoices', invoiceRoutes);
+app.use('/api/workflow', workflowRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api', uploadRoutes); // /api/uploads, avatars — MUST precede /api/users

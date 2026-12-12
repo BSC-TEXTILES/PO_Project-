@@ -51,8 +51,10 @@ api.interceptors.response.use(
   (r) => r,
   async (err) => {
     const originalRequest = err.config;
-    const isPublicPage = ['/login', '/landing', '/signup', '/privacy', '/terms', '/security']
-      .some((p) => typeof window !== 'undefined' && window.location.pathname.startsWith(p));
+    const path = typeof window !== 'undefined' ? window.location.pathname : '';
+    // The vendor portal (/vendor, /vendor/...) has its own session; never redirect it to staff login.
+    const isPublicPage = ['/login', '/landing', '/signup', '/privacy', '/terms', '/security'].some((p) => path.startsWith(p))
+      || path === '/vendor' || path.startsWith('/vendor/');
 
     if (err.response?.status === 401 && originalRequest && !originalRequest._retry && !isPublicPage) {
       if (originalRequest.url?.includes('/auth/refresh') || originalRequest.url?.includes('/auth/login')) {

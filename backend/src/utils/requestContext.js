@@ -12,7 +12,11 @@ export function requestContext(req, res, next) {
   const requestId = typeof incoming === 'string' && SAFE_ID.test(incoming) ? incoming : crypto.randomUUID();
   req.requestId = requestId;
   res.setHeader('X-Request-Id', requestId);
-  als.run({ requestId }, next);
+  const ip = String(req.ip || req.socket?.remoteAddress || '').slice(0, 45) || null;
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 255) || null;
+  als.run({ requestId, ip, userAgent }, next);
 }
 
 export const currentRequestId = () => als.getStore()?.requestId || null;
+// Client IP and device (user agent) of the current request, for audit rows.
+export const currentClient = () => ({ ip: als.getStore()?.ip || null, userAgent: als.getStore()?.userAgent || null });

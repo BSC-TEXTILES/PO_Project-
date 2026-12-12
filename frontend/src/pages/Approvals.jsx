@@ -4,6 +4,7 @@ import api, { errMessage } from '../api.js';
 import Modal from '../components/Modal.jsx';
 import { Money } from '../components/DataTable.jsx';
 import { TableSkeleton } from '../components/Skeletons.jsx';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.js';
 
 export default function Approvals() {
   const [queue, setQueue] = useState([]);
@@ -12,6 +13,8 @@ export default function Approvals() {
   const [acting, setActing] = useState(null); // {poId, poNumber, action}
   const [comments, setComments] = useState('');
   const [busy, setBusy] = useState(false);
+  // Vendor recommendations (sourcing) waiting at my approval level.
+  const [recs, setRecs] = useState(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -19,8 +22,12 @@ export default function Approvals() {
       .then((r) => setQueue(r.data.data || []))
       .catch((e) => setError(errMessage(e)))
       .finally(() => setLoading(false));
+    api.get('/requisitions/approvals/queue')
+      .then((r) => setRecs(r.data.data || []))
+      .catch(() => setRecs([]));
   }, []);
   useEffect(load, [load]);
+  useLiveRefresh(['purchase_orders', 'requisitions', 'approvals'], load);
 
   async function act() {
     setBusy(true);
@@ -71,6 +78,33 @@ export default function Approvals() {
                 </tr>
               ))}
               {!queue.length && <tr><td colSpan={8} className="muted" style={{ textAlign: 'center', padding: '24px 0' }}>Queue is clear — nothing awaiting your decision.</td></tr>}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <h2 className="page-title" style={{ fontSize: 18, marginTop: 8 }}>Vendor recommendations</h2>
+      <p className="page-sub">Quotation awards waiting for your level. Open one to see the full price comparison before deciding.</p>
+      <div className="panel">
+        {recs === null ? <TableSkeleton rows={3} columns={7} /> : (
+          <table className="grid">
+            <thead>
+              <tr><th>Request</th><th>Title</th><th>Location</th><th>Recommended by</th><th className="num">Value</th><th>Level</th><th>Waiting since</th><th /></tr>
+            </thead>
+            <tbody>
+              {recs.map((r) => (
+                <tr key={r.approval_id}>
+                  <td><Link className="mono" to={`/requisitions/${r.requisition_id}?tab=approval`}>{r.pr_number}</Link></td>
+                  <td>{r.title}</td>
+                  <td>{r.division_code}</td>
+                  <td>{r.recommended_by_name || '—'}</td>
+                  <td className="num"><Money value={r.total_value} /></td>
+                  <td>L{r.current_level}{r.approver_role_code ? ` · ${r.approver_role_code}` : r.delegated_to ? ' · delegated' : ' · exception'}</td>
+                  <td>{r.submitted_at ? new Date(r.submitted_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                  <td><Link className="btn sm primary" to={`/requisitions/${r.requisition_id}?tab=approval`}>Review &amp; decide</Link></td>
+                </tr>
+              ))}
+              {!recs.length && <tr><td colSpan={8} className="muted" style={{ textAlign: 'center', padding: '24px 0' }}>No vendor recommendations awaiting your decision.</td></tr>}
             </tbody>
           </table>
         )}

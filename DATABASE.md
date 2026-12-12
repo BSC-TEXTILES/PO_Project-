@@ -82,6 +82,8 @@ Statements preceded by `-- @fk table.name`, `-- @column table.col` or `-- @index
 | `008_lr_tracking_system.sql` | LR tracking, transporters, shipment locations; shipment columns on `purchase_orders` |
 | `009_role_dashboards.sql` | Role dashboard profiles and saved layouts |
 | `010_po_operations.sql` | PO cancel / duplicate / rejection / supplier-confirmation columns, `purchase_order_remarks`, PO indexes, `po.cancel` permission; fixes the `approval_instances.status` enum (see below) |
+| `011_logistics_management.sql` | Logistics management: LR tracking extensions (see 4.2) |
+| `012_sourcing_workflow.sql` | Purchase requisitions, vendor enquiries and quotations, recommendations and their approvals, vendor portal, supplier invoices and payments, image licence columns, Finance and Store Manager roles (see 4.3) |
 
 ### 4.1 Migration 010 details (December 2026)
 - **`approval_instances.status`** gains `rejected` and `sent_back`. The approval engine already wrote these values; under `STRICT_TRANS_TABLES` the write failed (`ERROR 1265 Data truncated`) and every rejection / send-back rolled back with a 500. Rows a non-strict server stored as `''` are repaired from the last recorded approval action.
@@ -90,6 +92,46 @@ Statements preceded by `-- @fk table.name`, `-- @column table.col` or `-- @index
 - **Indexes**: `idx_po_status_expected (status, expected_delivery_date)` for the overdue filter, `idx_po_section_status (section_id, status)` for section-scoped summaries, `idx_ai_po_created (po_id, created_at)` for approval look-ups.
 - **Permission** `po.cancel`, granted to every role that holds `po.close` (seed: super_admin, domain_admin, purchase_manager).
 - No data is deleted and no column is dropped.
+
+
+### 4.3 Migration 012 — Sourcing workflow (December 2026)
+All new tables use InnoDB and `utf8mb4_unicode_ci`, with `CHAR(36)` UUID keys, money as `DECIMAL(14,2)` and quantities as `DECIMAL(14,3)`. Every foreign key is declared. The file is re-runnable (`@column` / `@fk` / `@index` markers). No data is deleted and no column is dropped.
+
+- **Requisitions:**
+  - `purchase_requisitions`: `pr_number` is unique, and (`created_by`, `idempotency_key`) is unique. Status runs draft → submitted → enquiry_open → evaluation → recommended → approved → po_created, plus rejected, cancelled and closed. It also has `row_version` for optimistic locking.
+  - `purchase_requisition_items` holds the lines.
+- **Enquiry and quotations:**
+  - `rfq_invitations`: unique (requisition, supplier).
+  - `supplier_capabilities`: collection, category or keyword per vendor.
+  - `vendor_quotations`: unique (requisition, supplier), with a version and DECIMAL totals.
+  - `vendor_quotation_items`.
+  - `vendor_quotation_versions`: an append-only JSON snapshot of each submitted version.
+- **Recommendation and approval:**
+  - `quotation_awards`: allocated quantity, net price, the `is_lowest` flag, the reason when not the lowest, and `po_id` once converted.
+  - `requisition_approvals`: one row per round, on the existing `approval_rules` / `approval_levels`.
+  - `requisition_approval_actions`: append-only decisions, including delegation.
+- **Vendor portal:**
+  - `vendor_users`: bcrypt hashes, lockout counters.
+  - `vendor_sessions`: SHA-256 token hashes only.
+  - `vendor_notifications`.
+  - `vendor_audit_logs`: IP and user agent.
+  - `vendor_dispatches`.
+  - `vendor_documents`: soft delete. Vendors cannot use `attachments`, because `attachments.uploaded_by` references `users`.
+- **Finance:**
+  - `supplier_invoices`: `invoice_ref` is unique, and (`supplier_id`, `invoice_number`) is unique. It stores `match_result` as JSON and an `override_reason`.
+  - `supplier_invoice_items`.
+  - `supplier_payments`: `payment_ref` and `idempotency_key` are unique.
+- **New columns:**
+  - `purchase_orders.requisition_id` and `quotation_id`, with index `idx_po_requisition`.
+  - `product_images.source_url`, `license` and `attribution`.
+  - `brands.logo_source_url`, `logo_license` and `logo_attribution`.
+  - `suppliers.logo_url` and `is_approved` (default 1).
+  - `audit_logs.user_agent`.
+- **Permissions and roles:**
+  - 11 permissions: `requisitions.view/create/publish/convert`, `quotations.compare/recommend`, `invoices.view/manage/approve`, `payments.manage` and `vendors.manage`.
+  - New roles `finance` and `store_manager`. Grants are made with `INSERT … SELECT`, so existing role grants are untouched.
+- **Settings:** `sourcing_allow_self_approval` = `false` and `invoice_price_tolerance_percent` = `1`.
+- **Production:** run `npm run db:backup --prefix backend` before `npm run db:migrate --prefix backend`.
 
 ---
 

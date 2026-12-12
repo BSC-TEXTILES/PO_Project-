@@ -20,9 +20,24 @@ export const DEMO_ACCOUNTS = [
     sections: ['MEN-SHIRTS', 'MEN-TROUSERS', 'MEN-TSHIRTS', 'MEN-ETHNIC', 'MEN-INNERWEAR', 'FOOTWEAR-M'] },
   { role: 'product_team', label: 'Product Team', email: 'product.team@bsc.local', password: 'PT@12345', fullName: 'Catalogue Product Team', divisions: ['DVG', 'SMG', 'BLG'] },
   { role: 'operations_team', label: 'Operations Team', email: 'ops.dvg@bsc.local', password: 'OP@12345', fullName: 'Davanagere Operations Team', divisions: ['DVG'] },
+  { role: 'finance', label: 'Finance / Accounts', email: 'finance@bsc.local', password: 'FN@12345', fullName: 'Finance and Accounts', divisions: ['DVG', 'SMG', 'BLG'] },
+  { role: 'store_manager', label: 'Store Manager', email: 'store.dvg@bsc.local', password: 'SM@12345', fullName: 'Davanagere Store Manager', divisions: ['DVG'] },
   { role: 'auditor', label: 'Auditor', email: 'auditor@bsc.local', password: 'AU@12345', fullName: 'Enterprise Auditor', divisions: ['DVG', 'SMG', 'BLG'] },
   { role: 'viewer', label: 'Viewer', email: 'viewer@bsc.local', password: 'VW@12345', fullName: 'Enterprise Viewer', divisions: ['DVG', 'SMG', 'BLG'] },
 ];
+
+// Demo vendor portal logins (one per seeded supplier). Vendors are not internal
+// users: they sign in at /vendor and only see their own enquiries and orders.
+export const DEMO_VENDOR_ACCOUNTS = [
+  { supplierCode: 'SUP-001', email: 'vendor1@demo.local', password: 'Vendor@123', fullName: 'R. Meenakshi Sundaram' },
+  { supplierCode: 'SUP-002', email: 'vendor2@demo.local', password: 'Vendor@123', fullName: 'A. Kuruvilla' },
+  { supplierCode: 'SUP-003', email: 'vendor3@demo.local', password: 'Vendor@123', fullName: 'F. Rahman' },
+];
+
+export function publicDemoVendorAccounts() {
+  if (!isDemoMode()) return [];
+  return DEMO_VENDOR_ACCOUNTS.map(({ email, password, supplierCode }) => ({ email, password, supplierCode }));
+}
 
 // What the public login page receives: role, label and credentials only.
 export function publicDemoAccounts() {

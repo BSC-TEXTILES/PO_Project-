@@ -2,7 +2,7 @@
 // audit_logs is append-only (UPDATE/DELETE blocked by DB trigger in schema.sql).
 
 import crypto from 'node:crypto';
-import { currentRequestId } from './requestContext.js';
+import { currentRequestId, currentClient } from './requestContext.js';
 
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,14 +33,24 @@ export async function logAudit(client, opts) {
     : stableUuid(`${entityType}:${entityId}`);
 
 
-  await client.query(
-    `INSERT INTO audit_logs
-       (user_id, user_role, division_id, section_id, action_type, entity_type, entity_id,
-        before_value, after_value, reason, request_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [userId, role, divisionId, sectionId, actionType, entityType, safeEntityId,
-     beforeValue ? JSON.stringify(beforeValue) : null,
-     afterValue ? JSON.stringify(afterValue) : null,
-     reason, requestId || currentRequestId()]
-  );
+  const { ip, userAgent } = currentClient();
+  const values = [userId, role, divisionId, sectionId, actionType, entityType, safeEntityId,
+    beforeValue ? JSON.stringify(beforeValue) : null,
+    afterValue ? JSON.stringify(afterValue) : null,
+    reason, requestId || currentRequestId(), ip];
+  try {
+    await client.query(
+      `INSERT INTO audit_logs
+         (user_id, user_role, division_id, section_id, action_type, entity_type, entity_id,
+          before_value, after_value, reason, request_id, ip_address, user_agent)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [...values, userAgent]);
+  } catch (e) {
+    // Database without migration 012 (no user_agent column yet): keep auditing.
+    if (e.code !== 'ER_BAD_FIELD_ERROR') throw e;
+    await client.query(
+      `INSERT INTO audit_logs
+         (user_id, user_role, division_id, section_id, action_type, entity_type, entity_id,
+          before_value, after_value, reason, request_id, ip_address)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, values);
+  }
 }
